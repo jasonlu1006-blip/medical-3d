@@ -1,7 +1,6 @@
 import * as T from './vendor/three-0.180.0/three.module.min.js';
 import {OrbitControls} from './vendor/three-0.180.0/OrbitControls.js';
 const $=id=>document.getElementById(id);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let active,callbacks={},generation=0;
 export function configureScene(c){callbacks=c;}
 const vertex=`out vec3 worldPos;void main(){worldPos=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(worldPos,1.);}`;
@@ -16,72 +15,539 @@ function readMask(info,n){
  const view=new DataView(bytes.buffer),mask=new Uint8Array(n);let offset=0,value=r.first;if(![0,1].includes(value))throw Error('遮罩格式錯誤');
  for(let i=0;i<bytes.length;i+=4){const size=view.getUint32(i,true);if(!size||offset+size>n)throw Error('遮罩長度錯誤');if(value)mask.fill(1,offset,offset+size);offset+=size;value=1-value;}if(offset!==n)throw Error('遮罩長度錯誤');return mask;
 }
+
+const IMAGE_SIZE=768;
+const DISPLAY_SIZE=256;
+const SLICE_STEP=4;
+const POINT_COLOR='#75dacc';
+const REFERENCE_COLOR='#ffca8e';
+const marksByStudy=new WeakMap();
+
 function initLayout(p){
- if(!$('spatial')){const el=document.createElement('section');el.id='spatial';document.body.append(el);}
- const guide=p.familyGuide;
- $('spatial').innerHTML=`<header class="spatial-header"><div class="spatial-brand"><span>M³</span><div>MEDICAL 3D<small>腦部立體解說</small></div></div><div class="spatial-study"><label class="sr-only" for="spatialStudy">立體檢查日期</label><select id="spatialStudy"></select><button id="spatialLock" ${$('lock').hidden?'hidden':''}>鎖定</button></div></header><div class="spatial-workspace"><section class="spatial-copy"><div class="spatial-kicker">從 MRI，走進腦內</div><h1 id="spatialTitle">把腦部轉過來，<br>看清裡面的位置。</h1><p id="spatialText">拖曳立體大腦。橙色框是原片的閱讀位置，轉動時會一起留在腦內。</p><div class="spatial-location"><i></i><div><span>這次要看的區域</span><strong>${esc(guide.location)}</strong></div></div><nav class="spatial-modes" aria-label="立體觀看方式"><button data-spatial="locate"><span>01</span><b>透明看位置</b><small>腦部、病灶提示一起轉</small></button><button data-spatial="whole"><span>02</span><b>完整看大腦</b><small>旋轉查看影像立體外觀</small></button><button data-spatial="cut"><span>03</span><b>剖開看裡面</b><small>移動剖面，逐層看 MRI</small></button></nav><button id="spatialReport" class="spatial-report">報告與治療說明 ↗</button></section><div class="spatial-stage" id="spatialStage"><canvas id="spatialCanvas" aria-label="可拖曳旋轉的病例 MRI 三維體積，橙框為原片閱讀位置"></canvas><div class="spatial-hint">單指旋轉 · 雙指縮放</div><div class="spatial-tools"><button id="spatialRotate" aria-pressed="false" aria-label="旋轉展示">↻</button><button id="spatialHome" aria-label="回到初始立體視角">⌂</button></div><div class="spatial-tag" id="spatialTag"><i></i><span>原片閱讀位置<small>定位提示，非腫瘤邊界</small></span></div><div class="spatial-orbit-label">INTERACTIVE MRI / 3D</div></div><section class="spatial-source"><div class="source-title"><span>同一層的 MRI</span><output id="spatialFrame"></output></div><img id="spatialSource" alt="與立體剖面相同的原始 MRI 切片"><div class="source-caption" id="spatialCaption">橙框與立體畫面對應同一閱讀區域</div><label for="spatialSlice">逐層查看</label><input id="spatialSlice" type="range" min="0" max="${p.framesBase64.length-1}" value="${guide.frame}"><button id="spatialTarget">回到病灶參考層</button><details><summary>影像來源與範圍</summary><p>由 ${p.framesBase64.length} 張 MRI 顯示圖片建立立體示意。腦部遮罩為 AI 候選；比例為展示設定；左右方向與毫米尺度未校準。橙框只沿用原片的閱讀定位，不代表腫瘤分割或手術切除範圍。</p></details></section></div><footer class="spatial-footer"><span>病例影像立體示意 · 幾何未校準</span><span>橙框＝閱讀提示　米色＝MRI 訊號</span></footer>`;
- for(const option of $('dataset').options){if(option.value==='phantom')continue;const o=option.cloneNode(true);o.textContent=option.textContent.replace(/ · 序列.*/,'');$('spatialStudy').append(o);}$('spatialStudy').value=$('dataset').value;
- $('spatialStudy').onchange=e=>callbacks.onStudy?.(e.target.value);$('spatialLock').onclick=()=>location.reload();
- $('spatialReport').onclick=()=>{active?.pause();setSpatialVisible(false);callbacks.onReport?.(p);};
+ if(!$('spatial')){
+  const section=document.createElement('section');
+  section.id='spatial';
+  document.body.append(section);
+ }
+ const container=$('spatial');
+ delete container.dataset.ready;
+ container.innerHTML=`
+  <header class="spatial-header">
+   <div class="spatial-brand"><span>M³</span><div>MEDICAL 3D<small>腦部影像解說</small></div></div>
+   <div class="spatial-study">
+    <label class="sr-only" for="spatialStudy">檢查日期</label><select id="spatialStudy"></select>
+    <button id="spatialLock" ${$('lock').hidden?'hidden':''}>鎖定</button>
+   </div>
+  </header>
+  <main class="spatial-workspace">
+   <section class="spatial-view" aria-labelledby="spatialTitle">
+    <header class="spatial-view-header">
+     <h1 id="spatialTitle">腦部 MRI 立體定位</h1>
+     <p id="spatialText"></p>
+    </header>
+    <div class="spatial-stage" id="spatialStage">
+     <canvas id="spatialCanvas" aria-label="可拖曳旋轉的 MRI 立體示意"></canvas>
+     <div class="spatial-tools">
+      <button id="spatialRotate" aria-pressed="false" aria-label="自動旋轉" title="自動旋轉" disabled>↻</button>
+      <button id="spatialHome" aria-label="重設視角" title="重設視角" disabled>⌂</button>
+     </div>
+     <div class="spatial-tag" id="spatialTag" hidden><i></i><span></span></div>
+     <p class="spatial-render-status" id="spatialRenderStatus" role="status">正在載入立體影像…</p>
+    </div>
+    <nav class="spatial-modes" aria-label="立體觀看方式">
+     <button type="button" data-spatial="cut">剖開看裡面</button>
+     <button type="button" data-spatial="locate">透明看位置</button>
+     <button type="button" data-spatial="whole">完整看大腦</button>
+    </nav>
+   </section>
+   <aside class="spatial-source" aria-label="MRI 原片">
+    <div class="source-title"><h2>MRI 原片</h2><output id="spatialFrame"></output></div>
+    <div class="source-image">
+     <img id="spatialSource" width="768" height="768" alt="目前的 MRI 原片">
+     <canvas id="spatialOverlay" width="768" height="768" tabindex="-1" aria-label="定位點選取區" aria-describedby="spatialPlacement"></canvas>
+    </div>
+    <p class="source-caption" id="spatialCaption"></p>
+    <label for="spatialSlice">切片</label>
+    <input id="spatialSlice" type="range" min="0" max="${p.framesBase64.length-1}">
+    <button id="spatialAdd" aria-controls="spatialEditor" aria-expanded="false">新增定位點</button>
+    <form class="spatial-editor" id="spatialEditor" hidden>
+     <p id="spatialPlacement">點選原片上的位置，也可用方向鍵移動定位點。</p>
+     <label for="spatialName">位置名稱</label>
+     <input id="spatialName" name="mark" type="text" maxlength="40" placeholder="例如：側腦室" autocomplete="off" required>
+     <div class="spatial-editor-actions">
+      <button type="submit" id="spatialSave" disabled>加入清單</button>
+      <button type="button" id="spatialCancel">取消</button>
+     </div>
+    </form>
+   </aside>
+   <aside class="spatial-sidebar" aria-label="影像定位">
+    <section class="spatial-locations">
+     <h2>定位清單</h2>
+     <div id="spatialLocations" class="spatial-location-list"></div>
+     <div class="spatial-location-actions">
+      <button id="spatialRemove" hidden>移除選取的定位點</button>
+     </div>
+     <p class="sr-only" id="spatialLocationStatus" role="status"></p>
+    </section>
+    <button id="spatialReport" class="spatial-report">報告與治療說明</button>
+   </aside>
+  </main>
+  <footer class="spatial-footer">
+   <details>
+    <summary>影像來源與定位範圍</summary>
+    <p>本次立體示意由 ${p.framesBase64.length} 張 MRI 顯示圖與候選腦部遮罩建立。影像比例、病人方向與毫米尺度未校準。橙框標示報告說明所用的原片閱讀區域。自加定位點由你在原片上指定，會保留到網頁重新載入或鎖定。</p>
+   </details>
+  </footer>`;
+ for(const option of $('dataset').options){
+  if(option.value==='phantom')continue;
+  const copy=option.cloneNode(true);
+  copy.textContent=option.textContent.replace(/ · 序列.*/,'');
+  $('spatialStudy').append(copy);
+ }
+ $('spatialStudy').value=$('dataset').value;
+ $('spatialStudy').onchange=e=>callbacks.onStudy?.(e.target.value);
+ $('spatialLock').onclick=()=>location.reload();
+ $('spatialReport').onclick=()=>{
+  setSpatialVisible(false);
+  callbacks.onReport?.(p);
+ };
 }
-export function setSpatialVisible(yes){$('spatial')?.toggleAttribute('hidden',!yes);document.body.classList.toggle('spatial-mode',yes);if(yes)window.scrollTo(0,0);if(yes){document.body.classList.remove('family-mode');$('family')?.setAttribute('hidden','');active?.resize();}else active?.pause();}
+
+export function setSpatialVisible(yes){
+ $('spatial')?.toggleAttribute('hidden',!yes);
+ document.body.classList.toggle('spatial-mode',yes);
+ if(yes){
+  window.scrollTo(0,0);
+  document.body.classList.remove('family-mode');
+  $('family')?.setAttribute('hidden','');
+  active?.resize();
+ }else{
+  active?.pause();
+ }
+}
+
 export async function showSpatial(p){
- const token=++generation;active?.dispose();active=null;
- if(!p?.familyGuide||p.dimensions?.join(',')!==`256,256,${p.framesBase64?.length}`||p.framesBase64.length>128)throw Error('這份資料沒有可用的立體解說');
- const g=p.familyGuide;if(!Number.isInteger(g.frame)||g.frame<0||g.frame>=p.framesBase64.length||!Array.isArray(g.roi)||g.roi.length!==4||g.roi.some(v=>!Number.isFinite(v)||v<0||v>768)||g.roi[0]+g.roi[2]>768||g.roi[1]+g.roi[3]>768)throw Error('原片定位資料不完整');
- initLayout(p);setSpatialVisible(true);
- const canvas=$('spatialCanvas'),stage=$('spatialStage');
- let renderer;
- try{renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:true,powerPreference:'high-performance'});}catch{throw Error('此裝置無法啟動 WebGL2 立體畫面，可改用「報告與治療說明」。');}
- renderer.setPixelRatio(Math.min(devicePixelRatio,innerWidth<700?1:1.35));renderer.setClearColor(0x000000,0);renderer.outputColorSpace=T.SRGBColorSpace;
- const scene=new T.Scene(),camera=new T.PerspectiveCamera(36,1,.1,2000);camera.position.set(210,220,260);
- const controls=new OrbitControls(camera,canvas);controls.enablePan=false;controls.enableDamping=true;controls.dampingFactor=.09;controls.minDistance=275;controls.maxDistance=780;controls.target.set(0,0,0);controls.autoRotateSpeed=.65;
- const n=p.framesBase64.length,res=n<=64?512:256,mask=readMask(p.brainExtraction,256*256*n),values=new Uint8Array(res*res*n),images=[];
- const helper=document.createElement('canvas');helper.width=helper.height=res;const ctx=helper.getContext('2d',{willReadFrequently:true});const previewHelper=document.createElement('canvas');previewHelper.width=previewHelper.height=256;const previewCtx=previewHelper.getContext('2d',{willReadFrequently:true});
- for(let z=0;z<n;z++){
-  if(token!==generation){renderer.dispose();return;}
-  const raw=Uint8Array.from(atob(p.framesBase64[z]),c=>c.charCodeAt(0));const bitmap=await createImageBitmap(new Blob([raw],{type:'image/jpeg'}));ctx.drawImage(bitmap,0,0,res,res);previewCtx.drawImage(bitmap,0,0,256,256);bitmap.close();const rgba=ctx.getImageData(0,0,res,res).data;images.push(previewCtx.getImageData(0,0,256,256).data);
-  for(let y=0;y<res;y++)for(let x=0;x<res;x++){const i=z*res*res+(res-1-y)*res+x,mi=z*65536+(255-Math.floor(y*256/res))*256+Math.floor(x*256/res);values[i]=mask[mi]?rgba[(y*res+x)*4]:0;}
+ const token=++generation;
+ active?.dispose();
+ active=null;
+ const n=p?.framesBase64?.length;
+ if(!p?.familyGuide||!Array.isArray(p.framesBase64)||n<2||n>128||p.dimensions?.join(',')!==`256,256,${n}`){
+  throw Error('這份資料沒有可用的立體解說');
  }
- const volumeTexture=new T.Data3DTexture(values,res,res,n);volumeTexture.format=T.RedFormat;volumeTexture.type=T.UnsignedByteType;volumeTexture.minFilter=volumeTexture.magFilter=T.LinearFilter;volumeTexture.unpackAlignment=1;volumeTexture.needsUpdate=true;
- const height=(n-1)*4,extent=new T.Vector3(256,height,256);
- const shader=new T.ShaderMaterial({glslVersion:T.GLSL3,vertexShader:vertex,fragmentShader:fragment,uniforms:{volume:{value:volumeTexture},eye:{value:camera.position.clone()},extent:{value:extent},strength:{value:.23},depth:{value:n},cutY:{value:0},cutting:{value:false},showPlane:{value:true}},side:T.BackSide,transparent:true,depthWrite:false});
- const volume=new T.Mesh(new T.BoxGeometry(256,height,256),shader);volume.renderOrder=2;scene.add(volume);
- const planeCanvas=document.createElement('canvas');planeCanvas.width=planeCanvas.height=256;const planeCtx=planeCanvas.getContext('2d');
- const planeTexture=new T.CanvasTexture(planeCanvas);planeTexture.colorSpace=T.SRGBColorSpace;
- const plane=new T.Mesh(new T.PlaneGeometry(256,256),new T.MeshBasicMaterial({map:planeTexture,side:T.DoubleSide,transparent:true,alphaTest:.05,depthWrite:true}));plane.rotation.x=-Math.PI/2;plane.renderOrder=1;scene.add(plane);
- const roi=p.familyGuide.roi,reference=p.familyGuide.frame,rx=roi[0]/3-128,rz=roi[1]/3-128,rw=roi[2]/3,rh=roi[3]/3,referenceY=height/2-reference*4;
- const points=[[rx,referenceY+.8,rz],[rx+rw,referenceY+.8,rz],[rx+rw,referenceY+.8,rz+rh],[rx,referenceY+.8,rz+rh]].map(v=>new T.Vector3(...v));
- const locator=new T.LineLoop(new T.BufferGeometry().setFromPoints(points),new T.LineBasicMaterial({color:0xffbc77,depthTest:false,transparent:true,opacity:1}));locator.renderOrder=6;scene.add(locator);
- const target=new T.Vector3(rx+rw/2,referenceY,rz+rh/2);
- const orb=new T.Mesh(new T.SphereGeometry(2,16,12),new T.MeshBasicMaterial({color:0xffca8e,depthTest:false}));orb.position.copy(points[0]);orb.renderOrder=6;scene.add(orb);
- const ring=new T.Mesh(new T.RingGeometry(171,171.5,100),new T.MeshBasicMaterial({color:0x48606d,transparent:true,opacity:.23,side:T.DoubleSide}));ring.rotation.x=-Math.PI/2;ring.position.y=-height/2-13;scene.add(ring);
- let mode='locate',frame=reference,dead=false,request=0,dirty=true,autoUntil=0,last=0;
- const uniforms=shader.uniforms;
- function render(){uniforms.eye.value.copy(camera.position);renderer.render(scene,camera);const q=target.clone().project(camera),rect=stage.getBoundingClientRect();const tag=$('spatialTag');tag.style.left=Math.max(12,Math.min(rect.width-165,(q.x+1)*rect.width/2+28))+'px';tag.style.top=Math.max(58,Math.min(rect.height-80,(-q.y+1)*rect.height/2-65))+'px';tag.hidden=mode==='whole'||frame!==reference;}
- function tick(time){if(dead)return;request=requestAnimationFrame(tick);if(document.hidden||!document.body.classList.contains('spatial-mode'))return;if(time-last<33)return;last=time;if(autoUntil&&time>=autoUntil)pause();const changed=controls.update();if(changed||dirty){render();dirty=false;}}
- function pause(){controls.autoRotate=false;autoUntil=0;$('spatialRotate')?.setAttribute('aria-pressed','false');dirty=true;}
- function resize(){const {width,height}=stage.getBoundingClientRect();if(width<2||height<2)return;renderer.setSize(width,height,false);camera.aspect=width/height;camera.updateProjectionMatrix();dirty=true;}
- function updateSlice(z){frame=z;$('spatialSlice').value=z;$('spatialFrame').textContent=`${z+1} / ${n}`;
-  const rgba=new Uint8ClampedArray(images[z]);for(let y=0;y<256;y++)for(let x=0;x<256;x++)if(!mask[z*65536+(255-y)*256+x])rgba[(y*256+x)*4+3]=0;
-  planeCtx.putImageData(new ImageData(rgba,256,256),0,0);planeTexture.needsUpdate=true;plane.position.y=height/2-z*4;uniforms.cutY.value=plane.position.y;
-  const preview=document.createElement('canvas');preview.width=preview.height=256;const pc=preview.getContext('2d');pc.putImageData(new ImageData(new Uint8ClampedArray(images[z]),256,256),0,0);
-  if(z===reference){pc.strokeStyle='#ffca8e';pc.lineWidth=1.4;pc.setLineDash([3,2]);pc.strokeRect(roi[0]/3,roi[1]/3,roi[2]/3,roi[3]/3);}
-  $('spatialSource').src=preview.toDataURL('image/png');$('spatialCaption').textContent=z===reference?'橙框：這次病灶的原片閱讀位置':'目前是其他層面；按下方按鈕回到病灶參考層';locator.visible=orb.visible=mode!=='whole'&&z===reference;dirty=true;
+ const guide=p.familyGuide;
+ if(!Number.isInteger(guide.frame)||guide.frame<0||guide.frame>=n||!Array.isArray(guide.roi)||guide.roi.length!==4||
+    guide.roi.some(v=>!Number.isFinite(v)||v<0||v>IMAGE_SIZE)||
+    guide.roi[0]+guide.roi[2]>IMAGE_SIZE||guide.roi[1]+guide.roi[3]>IMAGE_SIZE){
+  throw Error('原片定位資料不完整');
  }
- function setMode(value){mode=value;pause();document.querySelectorAll('[data-spatial]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.spatial===mode)));uniforms.strength.value=mode==='locate'?.08:3.0;uniforms.cutting.value=mode==='cut';plane.visible=false;uniforms.showPlane.value=mode!=='whole';locator.visible=orb.visible=mode!=='whole'&&frame===reference;
-  $('spatialTitle').innerHTML=({locate:'把腦部轉過來，<br>看清裡面的位置。',whole:'這是影像裡，<br>大腦的立體樣子。',cut:'把上半部打開，<br>看進腦內這一層。'})[mode];
-  $('spatialText').textContent=({locate:'拖曳立體大腦。橙色框是原片的閱讀位置，轉動時會一起留在腦內。',whole:'用手指旋轉，從不同角度看 MRI 訊號形成的立體外觀。切換「透明看位置」找回病灶提示。',cut:'滑動「逐層查看」，剖面會穿過大腦；旁邊的 MRI 同步顯示這一層。'})[mode];dirty=true;
+ initLayout(p);
+ setSpatialVisible(true);
+
+ const [rx,ry,rw,rh]=guide.roi;
+ const reference={name:guide.location||'病灶參考位置',frame:guide.frame,x:rx+rw/2,y:ry+rh/2};
+ const marks=marksByStudy.get(p)??[];
+ marksByStudy.set(p,marks);
+ const source=$('spatialSource'),overlay=$('spatialOverlay'),editor=$('spatialEditor');
+ const context=overlay.getContext('2d'),list=$('spatialLocations'),name=$('spatialName');
+ const sourceImage=overlay.parentElement;
+ const modes=$('spatial').querySelectorAll('[data-spatial]');
+ let selected=reference,frame,mode='cut',draft=null,renderer;
+
+ function drawOverlay(){
+  context.clearRect(0,0,IMAGE_SIZE,IMAGE_SIZE);
+  if(frame===reference.frame){
+   context.strokeStyle=REFERENCE_COLOR;
+   context.lineWidth=4;
+   context.setLineDash([11,7]);
+   context.strokeRect(rx,ry,rw,rh);
+   context.setLineDash([]);
+  }
+  const point=editor.hidden?(selected!==reference&&selected.frame===frame?selected:null):draft;
+  if(point){
+   context.beginPath();
+   context.arc(point.x,point.y,13,0,Math.PI*2);
+   context.moveTo(point.x-24,point.y);
+   context.lineTo(point.x-13,point.y);
+   context.moveTo(point.x+13,point.y);
+   context.lineTo(point.x+24,point.y);
+   context.moveTo(point.x,point.y-24);
+   context.lineTo(point.x,point.y-13);
+   context.moveTo(point.x,point.y+13);
+   context.lineTo(point.x,point.y+24);
+   context.strokeStyle='#0b1723';
+   context.lineWidth=9;
+   context.stroke();
+   context.strokeStyle=POINT_COLOR;
+   context.lineWidth=5;
+   context.stroke();
+  }
  }
- const resizeObserver=new ResizeObserver(resize);resizeObserver.observe(stage);
- controls.addEventListener('start',pause);controls.addEventListener('change',()=>dirty=true);
- canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();pause();$('spatialText').textContent='立體顯示已中斷，請重新整理；可先開啟報告與治療說明。';});
- $('spatialSlice').oninput=e=>{pause();if(mode==='whole')setMode('cut');updateSlice(Number(e.target.value));};$('spatialTarget').onclick=()=>{setMode('locate');updateSlice(reference);camera.position.set(210,220,260);controls.target.set(0,0,0);};
- $('spatialHome').onclick=()=>{pause();camera.position.set(210,220,260);controls.target.set(0,0,0);controls.update();dirty=true;};
- $('spatialRotate').onclick=()=>{if(controls.autoRotate)pause();else{controls.autoRotate=true;autoUntil=0;$('spatialRotate').setAttribute('aria-pressed','true');dirty=true;}};
- document.querySelectorAll('[data-spatial]').forEach(b=>b.onclick=()=>setMode(b.dataset.spatial));
- active={pause,resize,dispose(){dead=true;cancelAnimationFrame(request);resizeObserver.disconnect();controls.dispose();scene.traverse(o=>{o.geometry?.dispose();if(o.material)o.material.dispose();});volumeTexture.dispose();planeTexture.dispose();renderer.dispose();images.length=0;}};
- setMode('cut');updateSlice(reference);resize();controls.update();render();request=requestAnimationFrame(tick);
- if(!matchMedia('(prefers-reduced-motion: reduce)').matches){controls.autoRotate=true;autoUntil=performance.now()+6000;$('spatialRotate').setAttribute('aria-pressed','true');}
+
+ function refresh(){
+  const presetVisible=frame===reference.frame;
+  const pointVisible=selected!==reference&&selected.frame===frame;
+  drawOverlay();
+  const caption=[];
+  if(presetVisible)caption.push('橙框是病灶的原片閱讀區域');
+  if(pointVisible&&editor.hidden)caption.push(`綠色十字 · ${selected.name}`);
+  $('spatialCaption').textContent=caption.join('；')||'可移動切片，或從定位清單跳到指定位置。';
+  renderer?.update(mode,frame,editor.hidden?(pointVisible?selected:null):draft);
+ }
+
+ function setSlice(next){
+  if(frame!==next){
+   frame=next;
+   draft=null;
+   source.src=`data:image/jpeg;base64,${p.framesBase64[frame]}`;
+   $('spatialSlice').value=frame;
+   $('spatialFrame').textContent=`${frame+1} / ${n}`;
+   $('spatialSlice').setAttribute('aria-valuetext',`第 ${frame+1} 張，共 ${n} 張`);
+   updateEditor();
+  }
+  refresh();
+ }
+
+ function setMode(next){
+  mode=next;
+  renderer?.pause();
+  for(const button of modes)button.setAttribute('aria-pressed',String(button.dataset.spatial===mode));
+  $('spatialText').textContent={
+   cut:'移動切片時，立體剖面會跟著原片切換。',
+   locate:'透過半透明的腦部影像查看標記所在的切片。',
+   whole:'拖曳旋轉大腦，觀察 MRI 影像的立體外觀。'
+  }[mode];
+  refresh();
+ }
+
+ function drawLocations(){
+  list.replaceChildren();
+  for(const point of [reference,...marks]){
+   const button=document.createElement('button');
+   button.type='button';
+   button.className='spatial-location-btn';
+   button.dataset.location=point===reference?'reference':'custom';
+   button.setAttribute('aria-pressed',String(selected===point));
+   const dot=document.createElement('i');
+   dot.setAttribute('aria-hidden','true');
+   const label=document.createElement('span');
+   const title=document.createElement('strong');
+   title.textContent=point.name;
+   const detail=document.createElement('small');
+   detail.textContent=`${point===reference?'報告參考':'自加定位'} · 第 ${point.frame+1} 張`;
+   label.append(title,detail);
+   button.append(dot,label);
+   button.onclick=()=>{
+    selectPoint(point);
+    // The active slice is below the volume on narrow displays.
+    if(source.getBoundingClientRect().bottom<0)source.scrollIntoView({block:'nearest'});
+   };
+   list.append(button);
+  }
+  $('spatialRemove').hidden=selected===reference;
+ }
+
+ function selectPoint(point){
+  if(!editor.hidden)closeEditor();
+  selected=point;
+  renderer?.pause();
+  if(mode==='whole')setMode('locate');
+  setSlice(point.frame);
+  const points=[reference,...marks];
+  [...list.children].forEach((button,i)=>button.setAttribute('aria-pressed',String(points[i]===selected)));
+  $('spatialRemove').hidden=selected===reference;
+ }
+
+ function updateEditor(){
+  $('spatialSave').disabled=!draft||!name.value.trim();
+  $('spatialPlacement').textContent=draft
+   ? '已選定位置。可再點原片調整，或輸入名稱後加入清單。'
+   : '點選原片上的位置，也可用方向鍵移動定位點。';
+ }
+
+ function closeEditor(){
+  editor.hidden=true;
+  overlay.tabIndex=-1;
+  sourceImage.classList.remove('is-placing');
+  $('spatialAdd').setAttribute('aria-expanded','false');
+  draft=null;
+  name.value='';
+  refresh();
+ }
+
+ function place(x,y){
+  const clamp=v=>Math.max(0,Math.min(IMAGE_SIZE,Math.round(v)));
+  draft={x:clamp(x),y:clamp(y),frame};
+  updateEditor();
+  refresh();
+ }
+
+ $('spatialAdd').onclick=()=>{
+  if(!editor.hidden){
+   closeEditor();
+   return;
+  }
+  editor.hidden=false;
+  overlay.tabIndex=0;
+  sourceImage.classList.add('is-placing');
+  $('spatialAdd').setAttribute('aria-expanded','true');
+  if(mode==='whole')setMode('locate');
+  renderer?.pause();
+  updateEditor();
+  refresh();
+  overlay.focus({preventScroll:true});
+  if(overlay.getBoundingClientRect().bottom<0)overlay.scrollIntoView({block:'nearest'});
+ };
+ overlay.onclick=e=>{
+  if(editor.hidden)return;
+  const box=overlay.getBoundingClientRect();
+  place((e.clientX-box.left)/box.width*IMAGE_SIZE,(e.clientY-box.top)/box.height*IMAGE_SIZE);
+ };
+ overlay.onkeydown=e=>{
+  const offset={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
+  if(!offset||editor.hidden)return;
+  e.preventDefault();
+  const step=e.shiftKey?24:6;
+  place((draft?.x??IMAGE_SIZE/2)+offset[0]*step,(draft?.y??IMAGE_SIZE/2)+offset[1]*step);
+ };
+ name.oninput=updateEditor;
+ $('spatialCancel').onclick=()=>{
+  closeEditor();
+  $('spatialAdd').focus();
+ };
+ editor.onsubmit=e=>{
+  e.preventDefault();
+  if(!draft||!name.value.trim())return;
+  const point={...draft,name:name.value.trim()};
+  marks.push(point);
+  drawLocations();
+  selectPoint(point);
+  $('spatialAdd').focus();
+  $('spatialLocationStatus').textContent=`已加入 ${point.name}`;
+ };
+ $('spatialRemove').onclick=()=>{
+  const index=marks.indexOf(selected);
+  if(index<0)return;
+  const removed=marks.splice(index,1)[0];
+  selectPoint(reference);
+  drawLocations();
+  list.firstElementChild.focus();
+  $('spatialLocationStatus').textContent=`已移除 ${removed.name}`;
+ };
+ $('spatialSlice').oninput=e=>{
+  renderer?.pause();
+  if(mode==='whole')setMode('cut');
+  setSlice(Number(e.target.value));
+ };
+ for(const button of modes)button.onclick=()=>setMode(button.dataset.spatial);
+
+ drawLocations();
+ setSlice(reference.frame);
+ setMode('cut');
+ active={
+  pause:()=>renderer?.pause(),
+  resize:()=>renderer?.resize(),
+  dispose:()=>renderer?.dispose()
+ };
+ const status=$('spatialRenderStatus');
+ try{
+  renderer=await buildRenderer(p,reference,()=>token===generation);
+  if(!renderer)return;
+  status.hidden=true;
+  renderer.resize();
+  refresh();
+ }catch{
+  if(token!==generation)return;
+  status.textContent='立體影像目前無法顯示。仍可查看原片與定位清單。';
+  $('spatialStage').classList.add('is-unavailable');
+  for(const button of modes)button.disabled=true;
+ }
  $('spatial').dataset.ready='true';
+}
+
+async function buildRenderer(p,reference,isCurrent){
+ const canvas=$('spatialCanvas'),stage=$('spatialStage'),tag=$('spatialTag');
+ const rotate=$('spatialRotate'),home=$('spatialHome');
+ const n=p.framesBase64.length,res=n<=64?512:256;
+ const mask=readMask(p.brainExtraction,DISPLAY_SIZE*DISPLAY_SIZE*n);
+ const values=new Uint8Array(res*res*n);
+ const decodeCanvas=document.createElement('canvas');
+ decodeCanvas.width=decodeCanvas.height=res;
+ const context=decodeCanvas.getContext('2d',{willReadFrequently:true});
+ for(let z=0;z<n;z++){
+  const raw=Uint8Array.from(atob(p.framesBase64[z]),c=>c.charCodeAt(0));
+  const bitmap=await createImageBitmap(new Blob([raw],{type:'image/jpeg'}));
+  if(!isCurrent()){
+   bitmap.close();
+   return;
+  }
+  context.drawImage(bitmap,0,0,res,res);
+  bitmap.close();
+  const rgba=context.getImageData(0,0,res,res).data;
+  for(let y=0;y<res;y++){
+   const imageRow=(z*res+res-1-y)*res;
+   const maskRow=(z*DISPLAY_SIZE+DISPLAY_SIZE-1-Math.floor(y*DISPLAY_SIZE/res))*DISPLAY_SIZE;
+   for(let x=0;x<res;x++){
+    if(mask[maskRow+Math.floor(x*DISPLAY_SIZE/res)])values[imageRow+x]=rgba[(y*res+x)*4];
+   }
+  }
+ }
+ const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:true,powerPreference:'high-performance'});
+ renderer.setPixelRatio(Math.min(devicePixelRatio,innerWidth<700?1:1.35));
+ renderer.setClearColor(0x000000,0);
+ renderer.outputColorSpace=T.SRGBColorSpace;
+ const scene=new T.Scene();
+ const camera=new T.PerspectiveCamera(36,1,.1,2000);
+ camera.position.set(210,220,260);
+ const controls=new OrbitControls(camera,canvas);
+ controls.enablePan=false;
+ controls.enableDamping=true;
+ controls.dampingFactor=.09;
+ controls.minDistance=275;
+ controls.maxDistance=780;
+ controls.autoRotateSpeed=.65;
+
+ const height=(n-1)*SLICE_STEP;
+ const sliceY=frame=>height/2-frame*SLICE_STEP;
+ const toWorld=(x,y,frame)=>new T.Vector3(
+  (x/IMAGE_SIZE-.5)*DISPLAY_SIZE,
+  sliceY(frame)+.8,
+  (y/IMAGE_SIZE-.5)*DISPLAY_SIZE
+ );
+ const texture=new T.Data3DTexture(values,res,res,n);
+ texture.format=T.RedFormat;
+ texture.type=T.UnsignedByteType;
+ texture.minFilter=texture.magFilter=T.LinearFilter;
+ texture.unpackAlignment=1;
+ texture.needsUpdate=true;
+ const uniforms={
+  volume:{value:texture},
+  eye:{value:camera.position.clone()},
+  extent:{value:new T.Vector3(DISPLAY_SIZE,height,DISPLAY_SIZE)},
+  strength:{value:3},
+  depth:{value:n},
+  cutY:{value:sliceY(reference.frame)},
+  cutting:{value:true},
+  showPlane:{value:true}
+ };
+ const shader=new T.ShaderMaterial({
+  glslVersion:T.GLSL3,vertexShader:vertex,fragmentShader:fragment,
+  uniforms,side:T.BackSide,transparent:true,depthWrite:false
+ });
+ const volume=new T.Mesh(new T.BoxGeometry(DISPLAY_SIZE,height,DISPLAY_SIZE),shader);
+ volume.renderOrder=2;
+ scene.add(volume);
+
+ const [x,y,w,h]=p.familyGuide.roi;
+ const corners=[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(([px,py])=>toWorld(px,py,reference.frame));
+ const locator=new T.LineLoop(new T.BufferGeometry().setFromPoints(corners),
+  new T.LineBasicMaterial({color:REFERENCE_COLOR,depthTest:false,transparent:true}));
+ locator.renderOrder=6;
+ scene.add(locator);
+ const pin=new T.Mesh(new T.SphereGeometry(3.4,16,12),
+  new T.MeshBasicMaterial({color:POINT_COLOR,depthTest:false,transparent:true}));
+ pin.renderOrder=7;
+ pin.visible=false;
+ scene.add(pin);
+ const ring=new T.Mesh(new T.RingGeometry(171,171.5,100),
+  new T.MeshBasicMaterial({color:0x48606d,transparent:true,opacity:.23,side:T.DoubleSide}));
+ ring.rotation.x=-Math.PI/2;
+ ring.position.y=-height/2-13;
+ scene.add(ring);
+
+ const referenceWorld=toWorld(reference.x,reference.y,reference.frame);
+ const projected=new T.Vector3();
+ let marked,request=0,dirty=true,last=0;
+ function render(){
+  uniforms.eye.value.copy(camera.position);
+  renderer.render(scene,camera);
+  const target=pin.visible?pin.position:locator.visible?referenceWorld:null;
+  if(!target){
+   tag.hidden=true;
+   return;
+  }
+  projected.copy(target).project(camera);
+  if(projected.z<-1||projected.z>1||Math.abs(projected.x)>1||Math.abs(projected.y)>1){
+   tag.hidden=true;
+   return;
+  }
+  tag.hidden=false;
+  tag.dataset.location=pin.visible?'custom':'reference';
+  tag.lastElementChild.textContent=pin.visible?(marked.name||'新定位點'):'原片閱讀位置';
+  const {width, height}=stage.getBoundingClientRect();
+  tag.style.left=Math.max(8,Math.min(width-tag.offsetWidth-8,(projected.x+1)*width/2+12))+'px';
+  tag.style.top=Math.max(8,Math.min(height-tag.offsetHeight-8,(1-projected.y)*height/2+12))+'px';
+ }
+ function tick(time){
+  request=requestAnimationFrame(tick);
+  if(document.hidden||!document.body.classList.contains('spatial-mode')||time-last<33)return;
+  last=time;
+  if(controls.update()||dirty){
+   render();
+   dirty=false;
+  }
+ }
+ function pause(){
+  controls.autoRotate=false;
+  rotate.setAttribute('aria-pressed','false');
+ }
+ function resize(){
+  const {width,height}=stage.getBoundingClientRect();
+  if(width<2||height<2)return;
+  renderer.setSize(width,height,false);
+  camera.aspect=width/height;
+  camera.updateProjectionMatrix();
+  dirty=true;
+ }
+ const observer=new ResizeObserver(resize);
+ observer.observe(stage);
+ controls.addEventListener('start',pause);
+ controls.addEventListener('change',()=>dirty=true);
+ canvas.addEventListener('webglcontextlost',e=>{
+  e.preventDefault();
+  pause();
+  const status=$('spatialRenderStatus');
+  status.textContent='立體顯示已中斷。可繼續查看原片，或重新整理以恢復立體畫面。';
+  status.hidden=false;
+ });
+ rotate.disabled=home.disabled=false;
+ rotate.onclick=()=>{
+  controls.autoRotate=!controls.autoRotate;
+  rotate.setAttribute('aria-pressed',String(controls.autoRotate));
+  dirty=true;
+ };
+ home.onclick=()=>{
+  pause();
+  camera.position.set(210,220,260);
+  controls.target.set(0,0,0);
+  controls.update();
+  dirty=true;
+ };
+ request=requestAnimationFrame(tick);
+
+ return {
+  pause,
+  resize,
+  update(mode,frame,point){
+   uniforms.strength.value=mode==='locate'?.08:3;
+   uniforms.cutting.value=mode==='cut';
+   uniforms.showPlane.value=mode!=='whole';
+   uniforms.cutY.value=sliceY(frame);
+   locator.visible=mode!=='whole'&&frame===reference.frame;
+   marked=point;
+   pin.visible=mode!=='whole'&&!!marked;
+   if(marked)pin.position.copy(toWorld(marked.x,marked.y,marked.frame));
+   dirty=true;
+  },
+  dispose(){
+   cancelAnimationFrame(request);
+   observer.disconnect();
+   controls.dispose();
+   scene.traverse(object=>{
+    object.geometry?.dispose();
+    object.material?.dispose();
+   });
+   texture.dispose();
+   renderer.dispose();
+  }
+ };
 }
