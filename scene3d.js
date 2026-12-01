@@ -39,12 +39,26 @@ function initLayout(p){
     <button id="spatialLock" ${$('lock').hidden?'hidden':''}>鎖定</button>
    </div>
   </header>
-  <main class="spatial-workspace">
-   <section class="spatial-view" aria-labelledby="spatialTitle">
-    <header class="spatial-view-header">
-     <h1 id="spatialTitle">腦部 MRI 立體定位</h1>
-     <p id="spatialText"></p>
-    </header>
+
+  <main class="spatial-workspace" id="spatialWorkspace">
+   <header class="spatial-view-header">
+    <div>
+     <h1 id="spatialTitle">腦部 MRI</h1>
+     <p class="spatial-context" id="spatialActiveLabel"></p>
+    </div>
+    <p id="spatialText">點任一切面或 3D 露出的剖面，可以同步定位。</p>
+   </header>
+   <div class="spatial-workbench-actions">
+    <div class="spatial-layout-control" role="group" aria-label="影像配置">
+     <button id="spatialLayout3d" type="button" aria-pressed="true">3D 與切片</button>
+     <button id="spatialLayoutSlices" type="button" aria-pressed="false">三切面</button>
+    </div>
+    <button id="spatialReference" type="button">回到病灶參考</button>
+    <button id="spatialGuides" type="button" aria-pressed="true">十字準線</button>
+    <button id="spatialOpenLocations" aria-controls="spatialSidebar" type="button">定位清單</button>
+    <button id="spatialReport" type="button" class="spatial-report">報告說明</button>
+   </div>
+   <section class="spatial-view" aria-label="MRI 立體示意">
     <div class="spatial-stage" id="spatialStage">
      <canvas id="spatialCanvas" aria-label="可拖曳旋轉的 MRI 立體示意"></canvas>
      <div class="spatial-tools">
@@ -54,24 +68,46 @@ function initLayout(p){
      <div class="spatial-tag" id="spatialTag" hidden><i></i><span></span></div>
      <p class="spatial-render-status" id="spatialRenderStatus" role="status">正在載入立體影像…</p>
     </div>
-    <nav class="spatial-modes" aria-label="立體觀看方式">
-     <button type="button" data-spatial="cut">剖開看裡面</button>
-     <button type="button" data-spatial="locate">透明看位置</button>
-     <button type="button" data-spatial="whole">完整看大腦</button>
-    </nav>
-   </section>
-   <aside class="spatial-source" aria-label="MRI 原片">
-    <div class="source-title"><h2>MRI 原片</h2><output id="spatialFrame"></output></div>
-    <div class="source-image">
-     <img id="spatialSource" width="768" height="768" alt="目前的 MRI 原片">
-     <canvas id="spatialOverlay" width="768" height="768" tabindex="-1" aria-label="定位點選取區" aria-describedby="spatialPlacement"></canvas>
+    <div class="spatial-volume-actions">
+     <nav class="spatial-modes" aria-label="立體觀看方式">
+      <button type="button" data-spatial="cut">剖開</button>
+      <button type="button" data-spatial="locate">透明</button>
+      <button type="button" data-spatial="whole">完整</button>
+     </nav>
+     <div class="spatial-opacity">
+      <label for="spatialOpacity">腦部不透明度</label>
+      <input id="spatialOpacity" type="range" min="10" max="100" value="70" disabled>
+     </div>
     </div>
+   </section>
+   <aside class="spatial-source" aria-label="MRI 切面">
+    <div class="spatial-plane-grid">
+     <figure class="spatial-plane is-original">
+      <figcaption class="source-title"><strong>MRI 原片</strong><output id="spatialFrame"></output></figcaption>
+      <div class="source-image">
+       <img id="spatialSource" width="768" height="768" alt="目前的 MRI 原片">
+       <canvas id="spatialOverlay" width="768" height="768" tabindex="0" aria-label="MRI 原片定位" aria-describedby="spatialText"></canvas>
+      </div>
+     </figure>
+     <figure class="spatial-plane is-reformat">
+      <figcaption class="source-title"><strong>橫向重切</strong><span class="plane-kind">示意</span></figcaption>
+      <div class="source-image"><canvas id="spatialAcrossY" width="256" height="256" tabindex="0" aria-label="橫向重切定位" aria-describedby="spatialText"></canvas></div>
+     </figure>
+     <figure class="spatial-plane is-reformat">
+      <figcaption class="source-title"><strong>縱向重切</strong><span class="plane-kind">示意</span></figcaption>
+      <div class="source-image"><canvas id="spatialAcrossX" width="256" height="256" tabindex="0" aria-label="縱向重切定位" aria-describedby="spatialText"></canvas></div>
+     </figure>
+    </div>
+    <p id="spatialReformatStatus" class="source-caption" role="status">正在準備重切影像…</p>
+    <p class="source-caption" id="spatialReformatNote" hidden>重切沿原片順序取樣，比例與方向未校準。</p>
     <p class="source-caption" id="spatialCaption"></p>
-    <label for="spatialSlice">切片</label>
-    <input id="spatialSlice" type="range" min="0" max="${p.framesBase64.length-1}">
-    <button id="spatialAdd" aria-controls="spatialEditor" aria-expanded="false">新增定位點</button>
+    <div class="spatial-slice-controls">
+     <label for="spatialSlice">原片切片</label>
+     <input id="spatialSlice" type="range" min="0" max="${p.framesBase64.length-1}">
+     <button id="spatialAdd" type="button" aria-controls="spatialEditor" aria-expanded="false">新增定位點</button>
+    </div>
     <form class="spatial-editor" id="spatialEditor" hidden>
-     <p id="spatialPlacement">點選原片上的位置，也可用方向鍵移動定位點。</p>
+     <p id="spatialPlacement">可點影像或用方向鍵調整目前的位置。</p>
      <label for="spatialName">位置名稱</label>
      <input id="spatialName" name="mark" type="text" maxlength="40" placeholder="例如：側腦室" autocomplete="off" required>
      <div class="spatial-editor-actions">
@@ -80,22 +116,21 @@ function initLayout(p){
      </div>
     </form>
    </aside>
-   <aside class="spatial-sidebar" aria-label="影像定位">
+   <aside class="spatial-sidebar" id="spatialSidebar" aria-labelledby="spatialLocationsTitle">
     <section class="spatial-locations">
-     <h2>定位清單</h2>
+     <h2 id="spatialLocationsTitle">定位清單</h2>
      <div id="spatialLocations" class="spatial-location-list"></div>
      <div class="spatial-location-actions">
       <button id="spatialRemove" hidden>移除選取的定位點</button>
      </div>
      <p class="sr-only" id="spatialLocationStatus" role="status"></p>
     </section>
-    <button id="spatialReport" class="spatial-report">報告與治療說明</button>
    </aside>
   </main>
   <footer class="spatial-footer">
    <details>
     <summary>影像來源與定位範圍</summary>
-    <p>本次立體示意由 ${p.framesBase64.length} 張 MRI 顯示圖與候選腦部遮罩建立。影像比例、病人方向與毫米尺度未校準。橙框標示報告說明所用的原片閱讀區域。自加定位點由你在原片上指定，會保留到網頁重新載入或鎖定。</p>
+    <p>本次立體示意由 ${p.framesBase64.length} 張 MRI 顯示圖與候選腦部遮罩建立。兩張重切示意由同一組顯示圖取樣，按原片順序排列。影像比例、病人方向與毫米尺度未校準。橙框是報告使用的原片閱讀區域。自加定位點會保留到網頁重新載入或鎖定。</p>
    </details>
   </footer>`;
  for(const option of $('dataset').options){
@@ -126,6 +161,108 @@ export function setSpatialVisible(yes){
  }
 }
 
+
+function clamp(value,max){
+ return Math.max(0,Math.min(max,Math.round(value)));
+}
+
+function drawCrosshair(ctx,x,y,guides){
+ const {width,height}=ctx.canvas;
+ const gap=width/40;
+ ctx.beginPath();
+ if(guides){
+  ctx.moveTo(0,y);
+  ctx.lineTo(Math.max(0,x-gap),y);
+  ctx.moveTo(Math.min(width,x+gap),y);
+  ctx.lineTo(width,y);
+  ctx.moveTo(x,0);
+  ctx.lineTo(x,Math.max(0,y-gap));
+  ctx.moveTo(x,Math.min(height,y+gap));
+  ctx.lineTo(x,height);
+ }
+ ctx.moveTo(x+gap*.43,y);
+ ctx.arc(x,y,gap*.43,0,Math.PI*2);
+ ctx.strokeStyle='#102024';
+ ctx.lineWidth=width/180;
+ ctx.stroke();
+ ctx.strokeStyle=POINT_COLOR;
+ ctx.lineWidth=width/350;
+ ctx.stroke();
+}
+
+function reformattedView(canvas,n,fixedAxis){
+ const otherAxis=fixedAxis==='x'?'y':'x';
+ const context=canvas.getContext('2d');
+ const strips=document.createElement('canvas');
+ strips.width=DISPLAY_SIZE;
+ strips.height=n;
+ const stripContext=strips.getContext('2d');
+ const pixels=stripContext.createImageData(DISPLAY_SIZE,n);
+ const step=fixedAxis==='x'?DISPLAY_SIZE:1;
+ let previousCut=-1;
+ function draw(stack,point,marker,guides){
+  const cut=Math.floor(point[fixedAxis]*DISPLAY_SIZE/IMAGE_SIZE);
+  if(cut!==previousCut){
+   const offset=cut*(fixedAxis==='x'?1:DISPLAY_SIZE);
+   for(let frame=0;frame<n;frame++){
+    let voxel=frame*DISPLAY_SIZE**2+offset;
+    for(let along=0;along<DISPLAY_SIZE;along++,voxel+=step){
+     const pixel=(frame*DISPLAY_SIZE+along)*4;
+     pixels.data[pixel]=pixels.data[pixel+1]=pixels.data[pixel+2]=stack[voxel];
+     pixels.data[pixel+3]=255;
+    }
+   }
+   stripContext.putImageData(pixels,0,0);
+   previousCut=cut;
+  }
+  context.drawImage(strips,0,0,canvas.width,canvas.height);
+  canvas.dataset.fixed=cut;
+  canvas.dataset.frame=point.frame;
+  if(marker)drawCrosshair(context,(point[otherAxis]+.5)/IMAGE_SIZE*canvas.width,(point.frame+.5)/n*canvas.height,guides);
+ }
+ return {canvas,draw,otherAxis};
+}
+
+async function decodeStack(p,isCurrent){
+ const n=p.framesBase64.length;
+ const res=n<=64?512:256;
+ const stack=new Uint8Array(DISPLAY_SIZE**2*n);
+ let mask;
+ try{mask=readMask(p.brainExtraction,DISPLAY_SIZE**2*n);}catch{}
+ const volume=mask?new Uint8Array(res**2*n):null;
+ const decodeCanvas=document.createElement('canvas');
+ decodeCanvas.width=decodeCanvas.height=res;
+ const context=decodeCanvas.getContext('2d',{willReadFrequently:true});
+ const scale=res/DISPLAY_SIZE;
+ for(let z=0;z<n;z++){
+  const jpeg=Uint8Array.from(atob(p.framesBase64[z]),character=>character.charCodeAt(0));
+  const bitmap=await createImageBitmap(new Blob([jpeg],{type:'image/jpeg'}));
+  try{
+   if(!isCurrent())return;
+   context.clearRect(0,0,res,res);
+   context.drawImage(bitmap,0,0,res,res);
+  }finally{
+   bitmap.close();
+  }
+  const rgba=context.getImageData(0,0,res,res).data;
+  for(let y=0;y<DISPLAY_SIZE;y++){
+   const imageRow=Math.floor((y+.5)*scale)*res;
+   const rawRow=(z*DISPLAY_SIZE+y)*DISPLAY_SIZE;
+   for(let x=0;x<DISPLAY_SIZE;x++)stack[rawRow+x]=rgba[(imageRow+Math.floor((x+.5)*scale))*4];
+  }
+  if(volume){
+   for(let y=0;y<res;y++){
+    const imageRow=(z*res+res-1-y)*res;
+    const maskRow=(z*DISPLAY_SIZE+DISPLAY_SIZE-1-Math.floor(y/scale))*DISPLAY_SIZE;
+    for(let x=0;x<res;x++){
+     if(mask[maskRow+Math.floor(x/scale)])volume[imageRow+x]=rgba[(y*res+x)*4];
+    }
+   }
+  }
+ }
+ return {stack,volume,res};
+}
+
 export async function showSpatial(p){
  const token=++generation;
  active?.dispose();
@@ -144,185 +281,213 @@ export async function showSpatial(p){
  setSpatialVisible(true);
 
  const [rx,ry,rw,rh]=guide.roi;
- const reference={name:guide.location||'病灶參考位置',frame:guide.frame,x:rx+rw/2,y:ry+rh/2};
+ const reference={name:guide.location||'病灶參考位置',frame:guide.frame,
+  x:clamp(rx+rw/2,IMAGE_SIZE-1),y:clamp(ry+rh/2,IMAGE_SIZE-1)};
  const marks=marksByStudy.get(p)??[];
  marksByStudy.set(p,marks);
  const source=$('spatialSource'),overlay=$('spatialOverlay'),editor=$('spatialEditor');
  const context=overlay.getContext('2d'),list=$('spatialLocations'),name=$('spatialName');
  const sourceImage=overlay.parentElement;
- const modes=$('spatial').querySelectorAll('[data-spatial]');
- let selected=reference,frame,mode='cut',draft=null,renderer;
+ const workspace=$('spatialWorkspace'),status=$('spatialRenderStatus'),reformatStatus=$('spatialReformatStatus');
+ const opacity=$('spatialOpacity'),modes=workspace.querySelectorAll('[data-spatial]');
+ const reformats=[reformattedView($('spatialAcrossY'),n,'y'),reformattedView($('spatialAcrossX'),n,'x')];
+ let selected=reference,point=reference,mode='cut',guides=true,loadedFrame=-1;
+ let renderer,stack,editingOrigin,paintRequest=0;
 
- function drawOverlay(){
+ function drawOverlay(marker){
   context.clearRect(0,0,IMAGE_SIZE,IMAGE_SIZE);
-  if(frame===reference.frame){
+  if(point.frame===reference.frame){
    context.strokeStyle=REFERENCE_COLOR;
    context.lineWidth=4;
    context.setLineDash([11,7]);
    context.strokeRect(rx,ry,rw,rh);
    context.setLineDash([]);
   }
-  const point=editor.hidden?(selected!==reference&&selected.frame===frame?selected:null):draft;
-  if(point){
-   context.beginPath();
-   context.arc(point.x,point.y,13,0,Math.PI*2);
-   context.moveTo(point.x-24,point.y);
-   context.lineTo(point.x-13,point.y);
-   context.moveTo(point.x+13,point.y);
-   context.lineTo(point.x+24,point.y);
-   context.moveTo(point.x,point.y-24);
-   context.lineTo(point.x,point.y-13);
-   context.moveTo(point.x,point.y+13);
-   context.lineTo(point.x,point.y+24);
-   context.strokeStyle='#0b1723';
-   context.lineWidth=9;
-   context.stroke();
-   context.strokeStyle=POINT_COLOR;
-   context.lineWidth=5;
-   context.stroke();
+  if(marker){
+   drawCrosshair(context,point.x+.5,point.y+.5,guides);
   }
+ }
+
+ function draw(){
+  if(point.frame!==loadedFrame){
+   loadedFrame=point.frame;
+   source.src=`data:image/jpeg;base64,${p.framesBase64[point.frame]}`;
+   $('spatialSlice').value=point.frame;
+   $('spatialFrame').textContent=`${point.frame+1} / ${n}`;
+   $('spatialSlice').setAttribute('aria-valuetext',`第 ${point.frame+1} 張，共 ${n} 張`);
+  }
+  const savedPoint=selected&&selected!==reference;
+  const showMarker=guides||!editor.hidden||!!savedPoint;
+  drawOverlay(showMarker);
+  if(stack)for(const view of reformats)view.draw(stack,point,showMarker,guides);
+  $('spatialActiveLabel').textContent=selected?selected.name:`目前位置 · 原片第 ${point.frame+1} 張`;
+  const caption=$('spatialCaption');
+  caption.hidden=point.frame!==reference.frame;
+  caption.textContent='橙框標示報告採用的原片閱讀區域。';
+  let marker=null;
+  if(!editor.hidden)marker={...point,name:'新定位點'};
+  else if(savedPoint||guides&&!selected)marker={...point,name:selected?.name||'目前位置'};
+  renderer?.update(mode,point.frame,marker,Number(opacity.value)/70);
  }
 
  function refresh(){
-  const presetVisible=frame===reference.frame;
-  const pointVisible=selected!==reference&&selected.frame===frame;
-  drawOverlay();
-  const caption=[];
-  if(presetVisible)caption.push('橙框是病灶的原片閱讀區域');
-  if(pointVisible&&editor.hidden)caption.push(`綠色十字 · ${selected.name}`);
-  $('spatialCaption').textContent=caption.join('；')||'可移動切片，或從定位清單跳到指定位置。';
-  renderer?.update(mode,frame,editor.hidden?(pointVisible?selected:null):draft);
- }
-
- function setSlice(next){
-  if(frame!==next){
-   frame=next;
-   draft=null;
-   source.src=`data:image/jpeg;base64,${p.framesBase64[frame]}`;
-   $('spatialSlice').value=frame;
-   $('spatialFrame').textContent=`${frame+1} / ${n}`;
-   $('spatialSlice').setAttribute('aria-valuetext',`第 ${frame+1} 張，共 ${n} 張`);
-   updateEditor();
-  }
-  refresh();
+  if(paintRequest)return;
+  paintRequest=requestAnimationFrame(()=>{
+   paintRequest=0;
+   draw();
+  });
  }
 
  function setMode(next){
   mode=next;
   renderer?.pause();
   for(const button of modes)button.setAttribute('aria-pressed',String(button.dataset.spatial===mode));
-  $('spatialText').textContent={
-   cut:'移動切片時，立體剖面會跟著原片切換。',
-   locate:'透過半透明的腦部影像查看標記所在的切片。',
-   whole:'拖曳旋轉大腦，觀察 MRI 影像的立體外觀。'
-  }[mode];
   refresh();
+ }
+
+ function setLayout(slices){
+  workspace.classList.toggle('is-slices',slices);
+  $('spatialLayout3d').setAttribute('aria-pressed',String(!slices));
+  $('spatialLayoutSlices').setAttribute('aria-pressed',String(slices));
+  renderer?.pause();
+  if(!slices)renderer?.resize();
+  refresh();
+ }
+
+ function updateSelection(){
+  const points=[reference,...marks];
+  [...list.children].forEach((button,i)=>button.setAttribute('aria-pressed',String(points[i]===selected)));
+  $('spatialRemove').hidden=!selected||selected===reference;
  }
 
  function drawLocations(){
   list.replaceChildren();
-  for(const point of [reference,...marks]){
+  for(const item of [reference,...marks]){
    const button=document.createElement('button');
    button.type='button';
    button.className='spatial-location-btn';
-   button.dataset.location=point===reference?'reference':'custom';
-   button.setAttribute('aria-pressed',String(selected===point));
+   button.dataset.location=item===reference?'reference':'custom';
    const dot=document.createElement('i');
    dot.setAttribute('aria-hidden','true');
    const label=document.createElement('span');
    const title=document.createElement('strong');
-   title.textContent=point.name;
+   title.textContent=item.name;
    const detail=document.createElement('small');
-   detail.textContent=`${point===reference?'報告參考':'自加定位'} · 第 ${point.frame+1} 張`;
+   detail.textContent=`${item===reference?'報告參考':'自加定位'} · 第 ${item.frame+1} 張`;
    label.append(title,detail);
    button.append(dot,label);
    button.onclick=()=>{
-    selectPoint(point);
-    // The active slice is below the volume on narrow displays.
-    if(source.getBoundingClientRect().bottom<0)source.scrollIntoView({block:'nearest'});
+    selectPoint(item);
+    const bounds=source.getBoundingClientRect();
+   if(bounds.top<0||bounds.top>innerHeight)source.scrollIntoView({block:'start'});
    };
    list.append(button);
   }
-  $('spatialRemove').hidden=selected===reference;
+  updateSelection();
  }
 
- function selectPoint(point){
-  if(!editor.hidden)closeEditor();
-  selected=point;
+ function selectPoint(item){
+  closeEditor();
+  selected=point=item;
   renderer?.pause();
-  if(mode==='whole')setMode('locate');
-  setSlice(point.frame);
-  const points=[reference,...marks];
-  [...list.children].forEach((button,i)=>button.setAttribute('aria-pressed',String(points[i]===selected)));
-  $('spatialRemove').hidden=selected===reference;
+  if(mode==='whole')setMode('cut');
+  updateSelection();
+  refresh();
+ }
+
+ function moveTo(next){
+  point={
+   x:clamp(next.x,IMAGE_SIZE-1),
+   y:clamp(next.y,IMAGE_SIZE-1),
+   frame:clamp(next.frame,n-1)
+  };
+  if(!selected||selected.x!==point.x||selected.y!==point.y||selected.frame!==point.frame){
+   selected=null;
+   updateSelection();
+  }
+  renderer?.pause();
+  if(mode==='whole')setMode('cut');
+  refresh();
  }
 
  function updateEditor(){
-  $('spatialSave').disabled=!draft||!name.value.trim();
-  $('spatialPlacement').textContent=draft
-   ? '已選定位置。可再點原片調整，或輸入名稱後加入清單。'
-   : '點選原片上的位置，也可用方向鍵移動定位點。';
+  $('spatialSave').disabled=!name.value.trim();
  }
 
  function closeEditor(){
   editor.hidden=true;
-  overlay.tabIndex=-1;
   sourceImage.classList.remove('is-placing');
   $('spatialAdd').setAttribute('aria-expanded','false');
-  draft=null;
   name.value='';
+  editingOrigin=null;
   refresh();
  }
 
- function place(x,y){
-  const clamp=v=>Math.max(0,Math.min(IMAGE_SIZE,Math.round(v)));
-  draft={x:clamp(x),y:clamp(y),frame};
-  updateEditor();
-  refresh();
+ function cancelEditing(){
+  ({point,selected}=editingOrigin);
+  closeEditor();
+  updateSelection();
+ }
+
+ function fractions(canvas,event){
+  const box=canvas.getBoundingClientRect();
+  return [(event.clientX-box.left)/box.width,(event.clientY-box.top)/box.height];
+ }
+
+ overlay.onclick=e=>{
+  const [x,y]=fractions(overlay,e);
+  moveTo({...point,x:Math.floor(x*IMAGE_SIZE),y:Math.floor(y*IMAGE_SIZE)});
+ };
+ function bindArrows(canvas,horizontal,vertical){
+  canvas.onkeydown=e=>{
+   const keys={ArrowLeft:[horizontal,-1],ArrowRight:[horizontal,1],ArrowUp:[vertical,-1],ArrowDown:[vertical,1]};
+   if(!keys[e.key])return;
+   e.preventDefault();
+   const [axis,direction]=keys[e.key];
+   const step=(axis==='frame'?1:6)*(e.shiftKey?4:1);
+   moveTo({...point,[axis]:point[axis]+direction*step});
+  };
+ }
+ bindArrows(overlay,'x','y');
+ for(const view of reformats){
+  view.canvas.onclick=e=>{
+   if(!stack)return;
+   const [across,through]=fractions(view.canvas,e);
+   moveTo({...point,[view.otherAxis]:Math.floor(across*IMAGE_SIZE),frame:Math.floor(through*n)});
+  };
+  bindArrows(view.canvas,view.otherAxis,'frame');
  }
 
  $('spatialAdd').onclick=()=>{
   if(!editor.hidden){
-   closeEditor();
+   cancelEditing();
    return;
   }
+  editingOrigin={point,selected};
   editor.hidden=false;
-  overlay.tabIndex=0;
   sourceImage.classList.add('is-placing');
   $('spatialAdd').setAttribute('aria-expanded','true');
-  if(mode==='whole')setMode('locate');
+  if(mode==='whole')setMode('cut');
   renderer?.pause();
   updateEditor();
   refresh();
-  overlay.focus({preventScroll:true});
-  if(overlay.getBoundingClientRect().bottom<0)overlay.scrollIntoView({block:'nearest'});
- };
- overlay.onclick=e=>{
-  if(editor.hidden)return;
-  const box=overlay.getBoundingClientRect();
-  place((e.clientX-box.left)/box.width*IMAGE_SIZE,(e.clientY-box.top)/box.height*IMAGE_SIZE);
- };
- overlay.onkeydown=e=>{
-  const offset={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
-  if(!offset||editor.hidden)return;
-  e.preventDefault();
-  const step=e.shiftKey?24:6;
-  place((draft?.x??IMAGE_SIZE/2)+offset[0]*step,(draft?.y??IMAGE_SIZE/2)+offset[1]*step);
+  name.focus({preventScroll:true});
+  name.scrollIntoView({block:'nearest'});
  };
  name.oninput=updateEditor;
  $('spatialCancel').onclick=()=>{
-  closeEditor();
+  cancelEditing();
   $('spatialAdd').focus();
  };
  editor.onsubmit=e=>{
   e.preventDefault();
-  if(!draft||!name.value.trim())return;
-  const point={...draft,name:name.value.trim()};
-  marks.push(point);
+  if(!name.value.trim())return;
+  const saved={...point,name:name.value.trim()};
+  marks.push(saved);
+  selectPoint(saved);
   drawLocations();
-  selectPoint(point);
-  $('spatialAdd').focus();
-  $('spatialLocationStatus').textContent=`已加入 ${point.name}`;
+  $('spatialAdd').focus({preventScroll:true});
+  $('spatialLocationStatus').textContent=`已加入 ${saved.name}`;
  };
  $('spatialRemove').onclick=()=>{
   const index=marks.indexOf(selected);
@@ -333,64 +498,63 @@ export async function showSpatial(p){
   list.firstElementChild.focus();
   $('spatialLocationStatus').textContent=`已移除 ${removed.name}`;
  };
- $('spatialSlice').oninput=e=>{
-  renderer?.pause();
-  if(mode==='whole')setMode('cut');
-  setSlice(Number(e.target.value));
+ $('spatialSlice').oninput=e=>moveTo({...point,frame:Number(e.target.value)});
+ opacity.oninput=refresh;
+ $('spatialLayout3d').onclick=()=>setLayout(false);
+ $('spatialLayoutSlices').onclick=()=>setLayout(true);
+ $('spatialReference').onclick=()=>selectPoint(reference);
+ $('spatialOpenLocations').onclick=()=>{
+  const button=list.querySelector('[aria-pressed="true"]')??list.firstElementChild;
+  button?.focus({preventScroll:true});
+  $('spatialSidebar').scrollIntoView({block:'nearest'});
+ };
+ $('spatialGuides').onclick=e=>{
+  guides=!guides;
+  e.currentTarget.setAttribute('aria-pressed',String(guides));
+  refresh();
  };
  for(const button of modes)button.onclick=()=>setMode(button.dataset.spatial);
 
  drawLocations();
- setSlice(reference.frame);
  setMode('cut');
  active={
   pause:()=>renderer?.pause(),
   resize:()=>renderer?.resize(),
-  dispose:()=>renderer?.dispose()
+  dispose(){
+   cancelAnimationFrame(paintRequest);
+   renderer?.dispose();
+  }
  };
- const status=$('spatialRenderStatus');
  try{
-  renderer=await buildRenderer(p,reference,()=>token===generation);
-  if(!renderer)return;
+  const decoded=await decodeStack(p,()=>token===generation);
+  if(!decoded)return;
+  stack=decoded.stack;
+  reformatStatus.hidden=true;
+  $('spatialReformatNote').hidden=false;
+  refresh();
+  if(!decoded.volume)throw Error('腦部遮罩無法載入');
+  renderer=buildRenderer(p,reference,decoded.volume,decoded.res,(x,y)=>moveTo({...point,x,y}));
   status.hidden=true;
+  opacity.disabled=false;
   renderer.resize();
   refresh();
  }catch{
   if(token!==generation)return;
-  status.textContent='立體影像目前無法顯示。仍可查看原片與定位清單。';
+  if(!stack){
+   reformatStatus.textContent='重切影像無法載入。可繼續查看與標註原片。';
+   $('spatialLayoutSlices').disabled=true;
+   setLayout(false);
+  }
+  status.textContent='立體影像目前無法顯示。仍可查看可用的切片和定位清單。';
   $('spatialStage').classList.add('is-unavailable');
   for(const button of modes)button.disabled=true;
  }
  $('spatial').dataset.ready='true';
 }
-
-async function buildRenderer(p,reference,isCurrent){
+function buildRenderer(p,reference,values,res,onPick){
  const canvas=$('spatialCanvas'),stage=$('spatialStage'),tag=$('spatialTag');
  const rotate=$('spatialRotate'),home=$('spatialHome');
- const n=p.framesBase64.length,res=n<=64?512:256;
- const mask=readMask(p.brainExtraction,DISPLAY_SIZE*DISPLAY_SIZE*n);
- const values=new Uint8Array(res*res*n);
- const decodeCanvas=document.createElement('canvas');
- decodeCanvas.width=decodeCanvas.height=res;
- const context=decodeCanvas.getContext('2d',{willReadFrequently:true});
- for(let z=0;z<n;z++){
-  const raw=Uint8Array.from(atob(p.framesBase64[z]),c=>c.charCodeAt(0));
-  const bitmap=await createImageBitmap(new Blob([raw],{type:'image/jpeg'}));
-  if(!isCurrent()){
-   bitmap.close();
-   return;
-  }
-  context.drawImage(bitmap,0,0,res,res);
-  bitmap.close();
-  const rgba=context.getImageData(0,0,res,res).data;
-  for(let y=0;y<res;y++){
-   const imageRow=(z*res+res-1-y)*res;
-   const maskRow=(z*DISPLAY_SIZE+DISPLAY_SIZE-1-Math.floor(y*DISPLAY_SIZE/res))*DISPLAY_SIZE;
-   for(let x=0;x<res;x++){
-    if(mask[maskRow+Math.floor(x*DISPLAY_SIZE/res)])values[imageRow+x]=rgba[(y*res+x)*4];
-   }
-  }
- }
+ const n=p.framesBase64.length;
  const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:true,powerPreference:'high-performance'});
  renderer.setPixelRatio(Math.min(devicePixelRatio,innerWidth<700?1:1.35));
  renderer.setClearColor(0x000000,0);
@@ -456,7 +620,7 @@ async function buildRenderer(p,reference,isCurrent){
 
  const referenceWorld=toWorld(reference.x,reference.y,reference.frame);
  const projected=new T.Vector3();
- let marked,request=0,dirty=true,last=0;
+ let marked,request=0,dirty=true,last=0,renderable=false,currentFrame=reference.frame;
  function render(){
   uniforms.eye.value.copy(camera.position);
   renderer.render(scene,camera);
@@ -479,7 +643,7 @@ async function buildRenderer(p,reference,isCurrent){
  }
  function tick(time){
   request=requestAnimationFrame(tick);
-  if(document.hidden||!document.body.classList.contains('spatial-mode')||time-last<33)return;
+  if(!renderable||document.hidden||!document.body.classList.contains('spatial-mode')||time-last<33)return;
   last=time;
   if(controls.update()||dirty){
    render();
@@ -492,23 +656,65 @@ async function buildRenderer(p,reference,isCurrent){
  }
  function resize(){
   const {width,height}=stage.getBoundingClientRect();
-  if(width<2||height<2)return;
+  renderable=width>=2&&height>=2;
+  if(!renderable)return;
   renderer.setSize(width,height,false);
   camera.aspect=width/height;
   camera.updateProjectionMatrix();
   dirty=true;
  }
+ const raycaster=new T.Raycaster();
+ const screen=new T.Vector2(),intersection=new T.Vector3();
+ const cutPlane=new T.Plane(new T.Vector3(0,1,0));
+ let press=null;
+ function startPick(e){
+  press=e.isPrimary&&e.button===0?{id:e.pointerId,x:e.clientX,y:e.clientY}:null;
+ }
+ function checkMovement(e){
+  if(press?.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>5)press=null;
+ }
+ function pick(e){
+  const candidate=press?.id===e.pointerId;
+  checkMovement(e);
+  const tapped=candidate&&!!press;
+  press=null;
+  const cutY=uniforms.cutY.value;
+  if(!tapped||!uniforms.showPlane.value||camera.position.y<=cutY)return;
+  const box=canvas.getBoundingClientRect();
+  if(!box.width||!box.height)return;
+  screen.set(2*(e.clientX-box.left)/box.width-1,1-2*(e.clientY-box.top)/box.height);
+  camera.updateMatrixWorld();
+  raycaster.setFromCamera(screen,camera);
+  cutPlane.constant=-cutY;
+  if(!raycaster.ray.intersectPlane(cutPlane,intersection))return;
+  const x=intersection.x/DISPLAY_SIZE+.5,y=intersection.z/DISPLAY_SIZE+.5;
+  if(x<0||y<0||x>=1||y>=1)return;
+  const col=Math.floor(x*res),row=res-1-Math.floor(y*res);
+  if(values[(currentFrame*res+row)*res+col]<10)return;
+  onPick(Math.floor(x*IMAGE_SIZE),Math.floor(y*IMAGE_SIZE));
+ }
+ function cancelPick(){press=null;}
+ canvas.addEventListener('pointerdown',startPick);
+ canvas.addEventListener('pointermove',checkMovement);
+ canvas.addEventListener('pointerup',pick);
+ canvas.addEventListener('pointercancel',cancelPick);
  const observer=new ResizeObserver(resize);
  observer.observe(stage);
  controls.addEventListener('start',pause);
  controls.addEventListener('change',()=>dirty=true);
- canvas.addEventListener('webglcontextlost',e=>{
+ const renderStatus=$('spatialRenderStatus');
+ function contextLost(e){
   e.preventDefault();
   pause();
-  const status=$('spatialRenderStatus');
-  status.textContent='立體顯示已中斷。可繼續查看原片，或重新整理以恢復立體畫面。';
-  status.hidden=false;
- });
+  renderStatus.textContent='立體顯示已中斷。可繼續查看切面，或重新整理以恢復立體影像。';
+  renderStatus.hidden=false;
+ }
+ function contextRestored(){
+  renderStatus.hidden=true;
+  dirty=true;
+ }
+ canvas.addEventListener('webglcontextlost',contextLost);
+ canvas.addEventListener('webglcontextrestored',contextRestored);
  rotate.disabled=home.disabled=false;
  rotate.onclick=()=>{
   controls.autoRotate=!controls.autoRotate;
@@ -527,8 +733,9 @@ async function buildRenderer(p,reference,isCurrent){
  return {
   pause,
   resize,
-  update(mode,frame,point){
-   uniforms.strength.value=mode==='locate'?.08:3;
+  update(mode,frame,point,opacity){
+   currentFrame=frame;
+   uniforms.strength.value=(mode==='locate'?.08:3)*opacity;
    uniforms.cutting.value=mode==='cut';
    uniforms.showPlane.value=mode!=='whole';
    uniforms.cutY.value=sliceY(frame);
@@ -542,12 +749,19 @@ async function buildRenderer(p,reference,isCurrent){
    cancelAnimationFrame(request);
    observer.disconnect();
    controls.dispose();
+   canvas.removeEventListener('pointerdown',startPick);
+   canvas.removeEventListener('pointermove',checkMovement);
+   canvas.removeEventListener('pointerup',pick);
+   canvas.removeEventListener('pointercancel',cancelPick);
+   canvas.removeEventListener('webglcontextlost',contextLost);
+   canvas.removeEventListener('webglcontextrestored',contextRestored);
    scene.traverse(object=>{
     object.geometry?.dispose();
     object.material?.dispose();
    });
    texture.dispose();
    renderer.dispose();
+   renderer.forceContextLoss();
   }
  };
 }
