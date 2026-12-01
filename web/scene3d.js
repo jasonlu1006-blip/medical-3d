@@ -1,7 +1,8 @@
 import * as T from './vendor/three-0.180.0/three.module.min.js';
 import {OrbitControls} from './vendor/three-0.180.0/OrbitControls.js';
+import {mountCaseGuide} from './family.js?v=20261202-guided3';
 const $=id=>document.getElementById(id);
-let active,callbacks={},generation=0;
+let active,callbacks={},generation=0,preferredAudience='guide';
 export function configureScene(c){callbacks=c;}
 const vertex=`out vec3 worldPos;void main(){worldPos=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(worldPos,1.);}`;
 const fragment=`precision highp float;precision highp sampler3D;
@@ -23,6 +24,23 @@ const POINT_COLOR='#75dacc';
 const REFERENCE_COLOR='#ffca8e';
 const marksByStudy=new WeakMap();
 
+function reportIndices(guide){
+ if(!Array.isArray(guide.sources))return [];
+ const entries=[];
+ for(const source of guide.sources){
+  if(!source||typeof source!=='object')continue;
+  const fields=[];
+  for(const [key,label] of [['accession','報告號'],['record_id','紀錄編號']]){
+   const value=source[key];
+   if((typeof value==='string'||Number.isSafeInteger(value))&&/^[A-Za-z0-9._-]{1,56}$/.test(String(value))){
+    fields.push(label+' '+value);
+   }
+  }
+  if(fields.length)entries.push(fields.join(' · '));
+ }
+ return [...new Set(entries)];
+}
+
 function initLayout(p){
  if(!$('spatial')){
   const section=document.createElement('section');
@@ -31,19 +49,25 @@ function initLayout(p){
  }
  const container=$('spatial');
  delete container.dataset.ready;
+ container.dataset.audience=preferredAudience;
  container.innerHTML=`
   <header class="spatial-header">
    <div class="spatial-brand"><span>M³</span><div>MEDICAL 3D<small>腦部影像解說</small></div></div>
+   <div class="spatial-audience" role="group" aria-label="閱讀模式">
+    <button id="spatialGuide" type="button" aria-controls="spatialWorkspace">家屬解說</button>
+    <button id="spatialReview" type="button" aria-controls="spatialWorkspace">專業閱片</button>
+   </div>
    <div class="spatial-study">
     <label class="sr-only" for="spatialStudy">檢查日期</label><select id="spatialStudy"></select>
     <button id="spatialLock" ${$('lock').hidden?'hidden':''}>鎖定</button>
    </div>
   </header>
 
-  <main class="spatial-workspace" id="spatialWorkspace">
+  <main class="spatial-workspace" id="spatialWorkspace" data-guide-step="overview">
+   <section class="case-guide" id="spatialGuidePanel" aria-label="家屬影像解說"></section>
    <header class="spatial-view-header">
     <div>
-     <h1 id="spatialTitle">腦部 MRI</h1>
+     <h1 id="spatialTitle" tabindex="-1">腦部 MRI 閱片</h1>
      <p class="spatial-context" id="spatialActiveLabel"></p>
     </div>
     <p id="spatialText">點任一切面或 3D 露出的剖面，可以同步定位。</p>
@@ -52,14 +76,18 @@ function initLayout(p){
     <div class="spatial-layout-control" role="group" aria-label="影像配置">
      <button id="spatialLayout3d" type="button" aria-pressed="true">3D 與切片</button>
      <button id="spatialLayoutSlices" type="button" aria-pressed="false">三切面</button>
+     <button id="spatialLayoutOriginal" type="button" aria-pressed="false">原片放大</button>
     </div>
     <button id="spatialReference" type="button">回到病灶參考</button>
     <button id="spatialGuides" type="button" aria-pressed="true">十字準線</button>
+    <button id="spatialReviewMarker" type="button" aria-pressed="true">參考框</button>
+    <button id="spatialOpenEvidenceReview" type="button" aria-controls="spatialEvidence">核對來源</button>
     <button id="spatialOpenLocations" aria-controls="spatialSidebar" type="button">定位清單</button>
     <button id="spatialReport" type="button" class="spatial-report">報告說明</button>
    </div>
    <section class="spatial-view" aria-label="MRI 立體示意">
     <div class="spatial-stage" id="spatialStage">
+     <span class="spatial-guide-visual-label">MRI 立體示意 · 方向與比例未校準</span>
      <canvas id="spatialCanvas" aria-label="可拖曳旋轉的 MRI 立體示意"></canvas>
      <div class="spatial-tools">
       <button id="spatialRotate" aria-pressed="false" aria-label="自動旋轉" title="自動旋轉" disabled>↻</button>
@@ -116,6 +144,24 @@ function initLayout(p){
      </div>
     </form>
    </aside>
+   <aside class="spatial-evidence" id="spatialEvidence" aria-labelledby="spatialEvidenceTitle">
+    <h2 id="spatialEvidenceTitle" tabindex="-1">位置與影像來源</h2>
+    <dl class="spatial-evidence-grid">
+     <div><dt>位置類型</dt><dd id="spatialEvidenceKind"></dd></div>
+     <div><dt>檢查</dt><dd id="spatialEvidenceDate"></dd></div>
+     <div><dt>系列</dt><dd id="spatialEvidenceSeries"></dd></div>
+     <div><dt>原片</dt><dd id="spatialEvidenceFrame"></dd></div>
+     <div><dt>原片像素</dt><dd id="spatialEvidencePoint"></dd></div>
+     <div><dt>影像幾何</dt><dd>PACS 顯示圖，病人方向與毫米尺度未校準</dd></div>
+    </dl>
+    <details id="spatialEvidenceReport">
+     <summary>報告摘要與引用資料</summary>
+     <ul id="spatialEvidenceFindings" hidden></ul>
+     <p id="spatialEvidenceSummary"></p>
+     <ul id="spatialEvidenceReferences" hidden></ul>
+     <p id="spatialEvidenceReportScope">報告全文可依索引回原系統查閱。</p>
+    </details>
+   </aside>
    <aside class="spatial-sidebar" id="spatialSidebar" aria-labelledby="spatialLocationsTitle">
     <section class="spatial-locations">
      <h2 id="spatialLocationsTitle">定位清單</h2>
@@ -130,7 +176,7 @@ function initLayout(p){
   <footer class="spatial-footer">
    <details>
     <summary>影像來源與定位範圍</summary>
-    <p>本次立體示意由 ${p.framesBase64.length} 張 MRI 顯示圖與候選腦部遮罩建立。兩張重切示意由同一組顯示圖取樣，按原片順序排列。影像比例、病人方向與毫米尺度未校準。橙框是報告使用的原片閱讀區域。自加定位點會保留到網頁重新載入或鎖定。</p>
+    <p>本次立體示意由 ${p.framesBase64.length} 張 MRI 顯示圖與候選腦部遮罩建立。兩張重切示意由同一組顯示圖取樣，按原片順序排列。影像比例、病人方向與毫米尺度未校準。橙框是這次解說使用的原片閱讀區域。自加定位點會保留到網頁重新載入或鎖定。</p>
    </details>
   </footer>`;
  for(const option of $('dataset').options){
@@ -291,12 +337,103 @@ export async function showSpatial(p){
  const workspace=$('spatialWorkspace'),status=$('spatialRenderStatus'),reformatStatus=$('spatialReformatStatus');
  const opacity=$('spatialOpacity'),modes=workspace.querySelectorAll('[data-spatial]');
  const reformats=[reformattedView($('spatialAcrossY'),n,'y'),reformattedView($('spatialAcrossX'),n,'x')];
+ const section=$('spatial'),guideButton=$('spatialGuide'),reviewButton=$('spatialReview');
+ const evidenceFrame=$('spatialEvidenceFrame'),evidenceKind=$('spatialEvidenceKind'),evidencePoint=$('spatialEvidencePoint');
+ const firstFrame=Number.isSafeInteger(p.firstFrameNumber)&&p.firstFrameNumber>=0?p.firstFrameNumber:null;
  let selected=reference,point=reference,mode='cut',guides=true,loadedFrame=-1;
+ let guideStep='overview',guideMarker=true,reviewMarker=true,reviewLayout='volume',reviewPosition;
  let renderer,stack,editingOrigin,paintRequest=0;
+ const guided=mountCaseGuide($('spatialGuidePanel'),p,{
+  onStep:showGuideStep,
+  onMarkerToggle(visible){guideMarker=visible;refresh();},
+  onReview:()=>{
+   setLayout('original');
+   setAudience('review',{followGuide:true});
+   $('spatialTitle').focus({preventScroll:true});
+  },
+  onFullReport:()=>$('spatialReport').click()
+ });
+ $('spatialEvidenceDate').textContent=guide.date||'未提供日期';
+ const series=p.seriesNumber;
+ $('spatialEvidenceSeries').textContent=series!==undefined&&series!==null&&String(series).trim()
+  ? '系列 '+series
+  : '未提供系列號';
+ const reportSummary=$('spatialEvidenceSummary'),references=$('spatialEvidenceReferences');
+ const reportFindings=$('spatialEvidenceFindings');
+ reportSummary.textContent=guide.sourceText||'這份影像包未附報告來源說明。';
+ for(const finding of Array.isArray(guide.findings)?guide.findings:[]){
+  if(typeof finding?.title!=='string'||typeof finding?.text!=='string')continue;
+  const item=document.createElement('li');
+  const heading=document.createElement('strong');
+  heading.textContent=finding.title;
+  item.append(heading,'　'+finding.text);
+  reportFindings.append(item);
+ }
+ reportFindings.hidden=!reportFindings.childElementCount;
+ for(const index of reportIndices(guide)){
+  const item=document.createElement('li');
+  item.textContent=index;
+  references.append(item);
+ }
+ references.hidden=!references.childElementCount;
+ $('spatialEvidenceReportScope').textContent=references.hidden
+  ?'此影像包提供報告整理，完整原文需回原系統查看。'
+  :'此影像包提供報告整理。可依上方索引回原系統查看全文。';
+
+ function showGuideStep(next){
+  if(!['overview','image','findings'].includes(next))return;
+  guideStep=next;
+  workspace.dataset.guideStep=next;
+  selected=point=reference;
+  updateSelection();
+  guided.show(next);
+  renderer?.pause();
+  renderer?.resize();
+  refresh();
+ }
+
+ function setAudience(audience,{initial=false,followGuide=false}={}){
+  if(audience===preferredAudience&&!initial&&!followGuide)return;
+  if(editingOrigin)cancelEditing();
+  if(preferredAudience==='review'&&audience==='guide'){
+   reviewPosition={point,selected};
+  }
+  preferredAudience=audience;
+  section.dataset.audience=audience;
+  guideButton.setAttribute('aria-pressed',String(audience==='guide'));
+  reviewButton.setAttribute('aria-pressed',String(audience==='review'));
+  overlay.tabIndex=audience==='review'?0:-1;
+  setLayout(reviewLayout);
+  if(audience==='guide'){
+   showGuideStep(guideStep);
+   renderer?.home();
+  }else{
+   ({point,selected}=followGuide||!reviewPosition?{point:reference,selected:reference}:reviewPosition);
+   updateSelection();
+  }
+  if(!initial)window.scrollTo(0,0);
+  renderer?.resize();
+  refresh();
+ }
+
+ function revealEvidence(){
+  $('spatialEvidenceTitle').focus({preventScroll:true});
+  $('spatialEvidence').scrollIntoView({block:'nearest'});
+ }
+
+ function drawEvidence(){
+  evidenceKind.textContent=selected===reference?'解說用閱讀參考框':selected?'使用者自加定位點':'目前瀏覽位置';
+  const displayFrame='第 '+(point.frame+1)+' 張，共 '+n+' 張';
+  evidenceFrame.textContent=firstFrame===null?displayFrame:displayFrame+' · 擷取影像號 '+(firstFrame+point.frame);
+  evidencePoint.textContent=selected===reference
+   ? '參考框 x '+rx+'、y '+ry+'，寬 '+rw+'、高 '+rh
+   : 'x '+point.x+'、y '+point.y;
+ }
 
  function drawOverlay(marker){
   context.clearRect(0,0,IMAGE_SIZE,IMAGE_SIZE);
-  if(point.frame===reference.frame){
+  const readingMarker=preferredAudience==='guide'?guideMarker:reviewMarker;
+  if(point.frame===reference.frame&&readingMarker){
    context.strokeStyle=REFERENCE_COLOR;
    context.lineWidth=4;
    context.setLineDash([11,7]);
@@ -317,17 +454,20 @@ export async function showSpatial(p){
    $('spatialSlice').setAttribute('aria-valuetext',`第 ${point.frame+1} 張，共 ${n} 張`);
   }
   const savedPoint=selected&&selected!==reference;
-  const showMarker=guides||!editor.hidden||!!savedPoint;
+  const review=preferredAudience==='review';
+  const showMarker=review&&(guides||!editor.hidden||!!savedPoint);
   drawOverlay(showMarker);
-  if(stack)for(const view of reformats)view.draw(stack,point,showMarker,guides);
+  if(stack&&review)for(const view of reformats)view.draw(stack,point,showMarker,guides);
   $('spatialActiveLabel').textContent=selected?selected.name:`目前位置 · 原片第 ${point.frame+1} 張`;
   const caption=$('spatialCaption');
-  caption.hidden=point.frame!==reference.frame;
-  caption.textContent='橙框標示報告採用的原片閱讀區域。';
+  const readingMarker=review?reviewMarker:guideMarker;
+  caption.hidden=point.frame!==reference.frame||!readingMarker;
+  caption.textContent='橙框標示這次解說使用的原片參考區。';
+  if(review)drawEvidence();
   let marker=null;
-  if(!editor.hidden)marker={...point,name:'新定位點'};
-  else if(savedPoint||guides&&!selected)marker={...point,name:selected?.name||'目前位置'};
-  renderer?.update(mode,point.frame,marker,Number(opacity.value)/70);
+  if(review&&!editor.hidden)marker={...point,name:'新定位點'};
+  else if(review&&(savedPoint||guides&&!selected))marker={...point,name:selected?.name||'目前位置'};
+  renderer?.update(review?mode:'overview',point.frame,marker,review?Number(opacity.value)/70:1,readingMarker);
  }
 
  function refresh(){
@@ -345,12 +485,16 @@ export async function showSpatial(p){
   refresh();
  }
 
- function setLayout(slices){
-  workspace.classList.toggle('is-slices',slices);
-  $('spatialLayout3d').setAttribute('aria-pressed',String(!slices));
-  $('spatialLayoutSlices').setAttribute('aria-pressed',String(slices));
+ function setLayout(layout){
+  reviewLayout=layout;
+  const review=preferredAudience==='review';
+  workspace.classList.toggle('is-slices',review&&layout==='slices');
+  workspace.classList.toggle('is-original-focus',review&&layout==='original');
+  $('spatialLayout3d').setAttribute('aria-pressed',String(layout==='volume'));
+  $('spatialLayoutSlices').setAttribute('aria-pressed',String(layout==='slices'));
+  $('spatialLayoutOriginal').setAttribute('aria-pressed',String(layout==='original'));
   renderer?.pause();
-  if(!slices)renderer?.resize();
+  renderer?.resize();
   refresh();
  }
 
@@ -373,13 +517,13 @@ export async function showSpatial(p){
    const title=document.createElement('strong');
    title.textContent=item.name;
    const detail=document.createElement('small');
-   detail.textContent=`${item===reference?'報告參考':'自加定位'} · 第 ${item.frame+1} 張`;
+   detail.textContent=`${item===reference?'解說參考':'自加定位'} · 第 ${item.frame+1} 張`;
    label.append(title,detail);
    button.append(dot,label);
    button.onclick=()=>{
     selectPoint(item);
     const bounds=source.getBoundingClientRect();
-   if(bounds.top<0||bounds.top>innerHeight)source.scrollIntoView({block:'start'});
+    if(bounds.top<0||bounds.top>innerHeight)source.scrollIntoView({block:'start'});
    };
    list.append(button);
   }
@@ -396,6 +540,7 @@ export async function showSpatial(p){
  }
 
  function moveTo(next){
+  if(preferredAudience!=='review')return;
   point={
    x:clamp(next.x,IMAGE_SIZE-1),
    y:clamp(next.y,IMAGE_SIZE-1),
@@ -498,10 +643,19 @@ export async function showSpatial(p){
   list.firstElementChild.focus();
   $('spatialLocationStatus').textContent=`已移除 ${removed.name}`;
  };
+ guideButton.onclick=()=>setAudience('guide');
+ reviewButton.onclick=()=>setAudience('review');
+ $('spatialReviewMarker').onclick=e=>{
+  reviewMarker=!reviewMarker;
+  e.currentTarget.setAttribute('aria-pressed',String(reviewMarker));
+  refresh();
+ };
+ $('spatialOpenEvidenceReview').onclick=revealEvidence;
  $('spatialSlice').oninput=e=>moveTo({...point,frame:Number(e.target.value)});
  opacity.oninput=refresh;
- $('spatialLayout3d').onclick=()=>setLayout(false);
- $('spatialLayoutSlices').onclick=()=>setLayout(true);
+ $('spatialLayout3d').onclick=()=>setLayout('volume');
+ $('spatialLayoutSlices').onclick=()=>setLayout('slices');
+ $('spatialLayoutOriginal').onclick=()=>setLayout('original');
  $('spatialReference').onclick=()=>selectPoint(reference);
  $('spatialOpenLocations').onclick=()=>{
   const button=list.querySelector('[aria-pressed="true"]')??list.firstElementChild;
@@ -517,6 +671,7 @@ export async function showSpatial(p){
 
  drawLocations();
  setMode('cut');
+ setAudience(preferredAudience,{initial:true});
  active={
   pause:()=>renderer?.pause(),
   resize:()=>renderer?.resize(),
@@ -543,10 +698,12 @@ export async function showSpatial(p){
   if(!stack){
    reformatStatus.textContent='重切影像無法載入。可繼續查看與標註原片。';
    $('spatialLayoutSlices').disabled=true;
-   setLayout(false);
+   setLayout('volume');
   }
   status.textContent='立體影像目前無法顯示。仍可查看可用的切片和定位清單。';
   $('spatialStage').classList.add('is-unavailable');
+  workspace.classList.add('guide-fallback');
+  guided.setVolumeAvailable?.(false);
   for(const button of modes)button.disabled=true;
  }
  $('spatial').dataset.ready='true';
@@ -603,9 +760,23 @@ function buildRenderer(p,reference,values,res,onPick){
 
  const [x,y,w,h]=p.familyGuide.roi;
  const corners=[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(([px,py])=>toWorld(px,py,reference.frame));
- const locator=new T.LineLoop(new T.BufferGeometry().setFromPoints(corners),
-  new T.LineBasicMaterial({color:REFERENCE_COLOR,depthTest:false,transparent:true}));
- locator.renderOrder=6;
+ const locator=new T.Group();
+ const outlineStyles=[
+  {width:2.1,color:0x392412,order:5},
+  {width:1.05,color:0xffb46b,order:6}
+ ];
+ for(const {width,color,order} of outlineStyles){
+  for(let edge=0;edge<corners.length;edge++){
+   const start=corners[edge],end=corners[(edge+1)%corners.length];
+   const alongX=edge%2===0,length=start.distanceTo(end)+width;
+   const geometry=new T.BoxGeometry(alongX?length:width,width,alongX?width:length);
+   const material=new T.MeshBasicMaterial({color,transparent:true,depthTest:false,depthWrite:false});
+   const side=new T.Mesh(geometry,material);
+   side.position.copy(start).lerp(end,.5);
+   side.renderOrder=order;
+   locator.add(side);
+  }
+ }
  scene.add(locator);
  const pin=new T.Mesh(new T.SphereGeometry(3.4,16,12),
   new T.MeshBasicMaterial({color:POINT_COLOR,depthTest:false,transparent:true}));
@@ -721,25 +892,28 @@ function buildRenderer(p,reference,values,res,onPick){
   rotate.setAttribute('aria-pressed',String(controls.autoRotate));
   dirty=true;
  };
- home.onclick=()=>{
+ function resetView(){
   pause();
   camera.position.set(210,220,260);
   controls.target.set(0,0,0);
   controls.update();
   dirty=true;
- };
+ }
+ home.onclick=resetView;
  request=requestAnimationFrame(tick);
 
  return {
   pause,
   resize,
-  update(mode,frame,point,opacity){
+  home:resetView,
+  update(mode,frame,point,opacity,readingMarker){
    currentFrame=frame;
-   uniforms.strength.value=(mode==='locate'?.08:3)*opacity;
+   const strength={locate:.08,overview:1.15,cut:3,whole:3};
+   uniforms.strength.value=strength[mode]*opacity;
    uniforms.cutting.value=mode==='cut';
-   uniforms.showPlane.value=mode!=='whole';
+   uniforms.showPlane.value=mode!=='whole'&&mode!=='overview';
    uniforms.cutY.value=sliceY(frame);
-   locator.visible=mode!=='whole'&&frame===reference.frame;
+   locator.visible=mode!=='whole'&&frame===reference.frame&&readingMarker;
    marked=point;
    pin.visible=mode!=='whole'&&!!marked;
    if(marked)pin.position.copy(toWorld(marked.x,marked.y,marked.frame));

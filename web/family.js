@@ -38,3 +38,150 @@ export function showFamily(p){
  const g=p.familyGuide;if(g.schema!=='family-guide-v1'||!['left','right'].includes(g.side)||!Number.isInteger(g.frame)||!p.framesBase64[g.frame]||!Array.isArray(g.roi)||g.roi.length!==4||g.roi.some(n=>!Number.isFinite(n)||n<0||n>768)||g.steps?.length!==4)throw Error('家屬解說資料不完整');
  draw();setFamilyVisible(true);document.title='一起看懂腦部影像 · Medical 3D';
 }
+
+const caseGuideSteps = [
+ { key: 'overview', label: '病灶在哪', title: '病灶在什麼位置' },
+ { key: 'image', label: '對照 MRI', title: '在 MRI 上找同一處' },
+ { key: 'findings', label: '報告重點', title: '報告說了什麼' },
+];
+
+export function mountCaseGuide(root, study, options = {}) {
+ const guide = study?.familyGuide ?? {};
+ const doc = root.ownerDocument;
+ const nav = doc.createElement('nav');
+ nav.className = 'case-guide-steps';
+ nav.setAttribute('aria-label', '家屬解說步驟');
+ const panel = doc.createElement('article');
+ panel.id = 'spatialGuideStepPanel';
+ panel.className = 'case-guide-copy';
+ panel.setAttribute('aria-labelledby', 'spatialGuideHeading');
+ let markerVisible = true;
+ let volumeAvailable = true;
+ let overviewFallback;
+
+ function add(parent, tag, className, value) {
+  const node = doc.createElement(tag);
+  if (className) node.className = className;
+  if (typeof value === 'string') node.textContent = value;
+  parent.append(node);
+  return node;
+ }
+
+ function action(parent, id, text, callback, className) {
+  const button = add(parent, 'button', className, text);
+  button.type = 'button';
+  button.id = id;
+  button.addEventListener('click', callback);
+  return button;
+ }
+
+ function requestStep(key) {
+  if (options.onStep) options.onStep(key);
+  else show(key);
+ }
+
+ const stepButtons = caseGuideSteps.map(item => {
+  const id = 'spatialGuideStep' + item.key[0].toUpperCase() + item.key.slice(1);
+  const button = action(nav, id, item.label, () => requestStep(item.key));
+  button.setAttribute('aria-controls', panel.id);
+  return button;
+ });
+ root.replaceChildren(nav, panel);
+
+ function setMarkerVisible(visible) {
+  markerVisible = Boolean(visible);
+  const button = panel.querySelector('#spatialToggleReadingMarker');
+  if (!button) return;
+  button.textContent = markerVisible ? '隱藏定位框' : '顯示定位框';
+  button.setAttribute('aria-pressed', String(markerVisible));
+ }
+
+ function setVolumeAvailable(available) {
+  volumeAvailable = Boolean(available);
+  if (overviewFallback) overviewFallback.hidden = volumeAvailable;
+ }
+
+ function appendFindings() {
+  const findings = Array.isArray(guide.findings) ? guide.findings.filter(item => item?.title || item?.text) : [];
+  if (findings.length) {
+   const list = add(panel, 'div', 'case-guide-findings');
+   for (const item of findings) {
+    const entry = add(list, 'section', 'case-guide-finding');
+    if (item.title) add(entry, 'h3', null, item.title);
+    if (item.text) add(entry, 'p', null, item.text);
+    if (item.emphasis) add(entry, 'strong', null, item.emphasis);
+   }
+  }
+  const plan = guide.plan;
+  if (plan?.title) {
+   const box = add(panel, 'section', 'case-guide-plan');
+   add(box, 'h3', null, plan.title);
+   if (plan.status || plan.text) add(box, 'p', null, plan.status || plan.text);
+  }
+ }
+
+ function show(key) {
+  const index = caseGuideSteps.findIndex(item => item.key === key);
+  if (index < 0) return;
+  const focusHeading = panel.contains(doc.activeElement);
+  const content = guide.steps?.[index] ?? {};
+  panel.replaceChildren();
+  root.dataset.guideStep = key;
+  stepButtons.forEach((button, i) => button.setAttribute('aria-current', i === index ? 'step' : 'false'));
+
+  const heading = add(panel, 'header', 'case-guide-heading');
+  const meta = [];
+  if (guide.date) meta.push(guide.date);
+  if (key !== 'overview' && Number.isInteger(guide.frame) && guide.frame >= 0) {
+   meta.push('MRI 原片第 ' + (guide.frame + 1) + ' 張');
+  }
+  if (meta.length) add(heading, 'p', 'case-guide-meta', meta.join(' · '));
+  const title = add(heading, 'h1', null, content.title || caseGuideSteps[index].title);
+  title.id = 'spatialGuideHeading';
+  title.tabIndex = -1;
+  if (key === 'overview' && guide.location && guide.location !== content.title && guide.location !== content.text) {
+   add(panel, 'p', 'case-guide-location', guide.location);
+  }
+  if (content.text) add(panel, 'p', 'case-guide-lead', content.text);
+  overviewFallback = null;
+  if (key === 'overview') {
+   overviewFallback = add(panel, 'p', 'case-guide-note', '此裝置先顯示同一位置的 MRI 原片。');
+   overviewFallback.hidden = volumeAvailable;
+  }
+  if (key === 'image') {
+   add(panel, 'p', 'case-guide-note', '虛線框提示這一張的閱讀位置。腫瘤邊界仍需逐張影像核對。');
+  }
+  if (key === 'findings') appendFindings();
+
+  if (key !== 'overview' && (options.onMarkerToggle || options.onReview)) {
+   const tools = add(panel, 'div', 'case-guide-tools');
+   if (options.onMarkerToggle) {
+    action(tools, 'spatialToggleReadingMarker', '', () => {
+     setMarkerVisible(!markerVisible);
+     options.onMarkerToggle(markerVisible);
+    });
+    setMarkerVisible(markerVisible);
+   }
+   if (options.onReview) {
+    action(tools, 'spatialOpenEvidence', '開啟專業核對', () => options.onReview());
+   }
+  }
+
+  const actions = add(panel, 'div', 'case-guide-actions');
+  const previous = caseGuideSteps[index - 1];
+  const next = caseGuideSteps[index + 1];
+  if (previous) {
+   action(actions, 'spatialPreviousGuide', '上一步', () => requestStep(previous.key), 'case-guide-secondary');
+  }
+  if (next) {
+   const nextLabel = next.key === 'image' ? '看這張 MRI' : '看報告重點';
+   action(actions, 'spatialNextGuide', nextLabel, () => requestStep(next.key), 'case-guide-primary');
+  } else if (options.onFullReport) {
+   action(actions, 'spatialFullReport', '看完整解說', () => options.onFullReport(), 'case-guide-primary');
+  }
+  if (focusHeading) title.focus({ preventScroll: true });
+ }
+
+ show('overview');
+ return { show, setMarkerVisible, setVolumeAvailable };
+}
