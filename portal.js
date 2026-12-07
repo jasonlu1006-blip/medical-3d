@@ -1,4 +1,4 @@
-import {showSpatial,configureScene,setSpatialVisible} from './scene3d.js?v=20261207-oblique1';
+import {showSpatial,configureScene,setSpatialVisible} from './scene3d.js?v=20261207-detail1';
 import {unlockVault} from './unlock.js';
 import {showFamily,configureFamily,setFamilyVisible} from './family.js?v=20261207-phone4';
 const $=id=>document.getElementById(id);let items=[],busy=false,viewer;

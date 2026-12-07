@@ -4,7 +4,6 @@ export const DISPLAY_SIZE = 256;
 export const IMAGE_SIZE = 768;
 export const SLICE_STEP = 4;
 
-const SIZE = DISPLAY_SIZE;
 const HALF = DISPLAY_SIZE / 2;
 const SOURCE_SCALE = IMAGE_SIZE / DISPLAY_SIZE;
 const SOURCE_LAST = IMAGE_SIZE - 1;
@@ -103,23 +102,23 @@ export function moveObliquePoint(plane, point, nextOffset, n) {
  return nearestPoint(position.x, position.y, position.z, n);
 }
 
-function sampleVolume(stack, x, y, z, n, height) {
- const column = MathUtils.clamp(x + HALF - .5, 0, SIZE - 1);
- const row = MathUtils.clamp(z + HALF - .5, 0, SIZE - 1);
- const frame = MathUtils.clamp((height - y) / SLICE_STEP, 0, n - 1);
+function sampleVolume(stack, column, row, frame, side, frameStride, frames) {
+ column = MathUtils.clamp(column, 0, side - 1);
+ row = MathUtils.clamp(row, 0, side - 1);
+ frame = MathUtils.clamp(frame, 0, frames - 1);
  const c0 = Math.floor(column);
  const r0 = Math.floor(row);
  const f0 = Math.floor(frame);
- const c1 = Math.min(c0 + 1, SIZE - 1);
- const r1 = Math.min(r0 + 1, SIZE - 1);
- const f1 = Math.min(f0 + 1, n - 1);
+ const c1 = Math.min(c0 + 1, side - 1);
+ const r1 = Math.min(r0 + 1, side - 1);
+ const f1 = Math.min(f0 + 1, frames - 1);
  const columnMix = column - c0;
  const rowMix = row - r0;
  const frameMix = frame - f0;
- const near0 = (f0 * SIZE + r0) * SIZE;
- const near1 = (f0 * SIZE + r1) * SIZE;
- const far0 = (f1 * SIZE + r0) * SIZE;
- const far1 = (f1 * SIZE + r1) * SIZE;
+ const near0 = f0 * frameStride + r0 * side;
+ const near1 = near0 + (r1 - r0) * side;
+ const far0 = f1 * frameStride + r0 * side;
+ const far1 = far0 + (r1 - r0) * side;
  const near = MathUtils.lerp(
   MathUtils.lerp(stack[near0 + c0], stack[near0 + c1], columnMix),
   MathUtils.lerp(stack[near1 + c0], stack[near1 + c1], columnMix),
@@ -140,7 +139,11 @@ export function createObliqueSlice(canvas, n) {
  let previousStack;
  let previousPlane;
 
- function draw(stack, plane, point) {
+ function draw(stack, plane, point, stackSide = DISPLAY_SIZE) {
+  const frameStride = stackSide * stackSide;
+  if (!Number.isInteger(stackSide) || stackSide < 2 || stackSide > IMAGE_SIZE || stack?.length !== frameStride * n) {
+   throw new RangeError('斜切影像尺寸不符');
+  }
   const width = canvas.width;
   const rows = canvas.height;
   if (!buffer || buffer.width !== width || buffer.height !== rows) {
@@ -148,8 +151,10 @@ export function createObliqueSlice(canvas, n) {
    previousStack = null;
   }
   const {normal, right, up, offset, radius} = plane;
-  const key = [normal.x, normal.y, normal.z, right.x, right.y, right.z, up.x, up.y, up.z, offset, radius].join(',');
+  const key = [normal.x, normal.y, normal.z, right.x, right.y, right.z, up.x, up.y, up.z, offset, radius, stackSide].join(',');
   if (previousStack !== stack || previousPlane !== key) {
+   // Keep the same world footprint while using the centers of the supplied pixels.
+   const gridScale = stackSide / DISPLAY_SIZE;
    const pixels = buffer.data;
    let i = 0;
    for (let row = 0; row < rows; row++) {
@@ -163,7 +168,11 @@ export function createObliqueSlice(canvas, n) {
      const y = rowY + right.y * across;
      const z = rowZ + right.z * across;
      const inside = inBounds(x, y, z, height);
-     pixels[i] = pixels[i + 1] = pixels[i + 2] = inside ? sampleVolume(stack, x, y, z, n, height) : 0;
+     const intensity = inside ? sampleVolume(
+      stack, (x + HALF) * gridScale - .5, (z + HALF) * gridScale - .5,
+      (height - y) / SLICE_STEP, stackSide, frameStride, n,
+     ) : 0;
+     pixels[i] = pixels[i + 1] = pixels[i + 2] = intensity;
      pixels[i + 3] = inside ? 255 : 0;
     }
    }
