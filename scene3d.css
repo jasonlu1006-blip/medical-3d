@@ -752,7 +752,8 @@ body.spatial-mode {
 
 .spatial-audience {
   grid-area: audience;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--spatial-border);
@@ -1123,7 +1124,6 @@ body.spatial-mode {
   }
 
   .spatial-audience button {
-    flex: 1 1 0;
     min-width: 0;
     padding-inline: 5px;
   }
@@ -1732,5 +1732,148 @@ body.spatial-mode {
   #spatial[data-audience="phone"] .is-oblique-enlarged #spatialPhoneFollowView {
     grid-column: 1 / -1;
     justify-self: start;
+  }
+}
+
+
+#spatial .spatial-cut-angle {
+  position: absolute;
+  inset: auto 8px 8px auto;
+  z-index: 3;
+  display: grid;
+  grid-template-areas: "title title" "diagram values";
+  grid-template-columns: 37px minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 5px;
+  width: min(108px, calc(100% - 16px));
+  padding: 5px;
+  overflow: visible;
+  border: 1px solid #42606a;
+  border-radius: 7px;
+  background: #0d1d27f2;
+  color: #d7eaee;
+  box-shadow: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+.spatial-cut-angle > strong {
+  grid-area: title;
+  color: #e0f0f1;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.spatial-cut-angle canvas {
+  grid-area: diagram;
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.spatial-cut-angle-values {
+  grid-area: values;
+  display: grid;
+  gap: 1px;
+  color: #bed0d6;
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.spatial-cut-angle-values span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.spatial-cut-angle-values output {
+  color: #def4ef;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+#spatial .spatial-cut-angle.is-docked {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  grid-template-areas: "title diagram values";
+  grid-template-columns: auto 35px minmax(56px, auto);
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
+  margin: 7px 0 0 auto;
+  padding: 4px 6px;
+}
+
+#spatial[data-audience="phone"] .spatial-stage:has(> .spatial-cut-angle:not([hidden])) .spatial-tag {
+  display: none;
+}
+
+
+#viewerLoading[hidden],
+#viewerError[hidden] {
+  display: none;
+}
+
+#viewerLoading:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: #0b141ef2;
+  color: #e5eff0;
+  font-size: clamp(16px, 2vw, 20px);
+  line-height: 1.5;
+  text-align: center;
+}
+
+#viewerError:not([hidden]) {
+  position: fixed;
+  inset: auto 0 max(16px, env(safe-area-inset-bottom));
+  z-index: 30;
+  width: min(600px, calc(100% - 28px));
+  margin-inline: auto;
+  padding: 12px 14px;
+  border: 1px solid #976b50;
+  border-radius: 9px;
+  background: #35271f;
+  color: #ffe4ce;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+#spatialExplorer {
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 0 5px;
+  border: 0;
+  background: transparent;
+  color: #bcebe3;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+
+@media (orientation: landscape) and (min-width: 700px) {
+  #spatial[data-audience="phone"] .is-oblique-enlarged .spatial-phone-controls > .spatial-cut-angle.is-docked {
+    grid-column: 1 / -1;
+    justify-self: end;
+    margin: 0;
+  }
+}
+
+
+@media (orientation: portrait) and (max-width: 345px) {
+  #spatial[data-audience="phone"] [data-phone-view="cut"][data-phone-axis="oblique"] .spatial-tools {
+    right: 3px;
+    max-width: calc(100% - 6px);
+    gap: 1px;
   }
 }

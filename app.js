@@ -1,4 +1,3 @@
-import { showFamily } from './family.js?v=20261002-spatial1';
 import { unlockVault } from './unlock.js';
 import { Niivue } from './vendor/niivue-0.58.0.js';
 
@@ -99,7 +98,7 @@ async function decodePackage(p) {
   const dims=[size,size,p.framesBase64.length],spacing=[256/size,256/size,4];
   const brain=decodeBrain(p.brainExtraction,256*256*dims[2]);
   if(brain&&size===512){const mask=new Uint8Array(voxels.length);for(let z=0;z<dims[2];z++)for(let y=0;y<size;y++)for(let x=0;x<size;x++)mask[z*size*size+y*size+x]=brain.mask[z*65536+(y>>1)*256+(x>>1)];brain.mask=mask;}
-  return {buffer:nifti(voxels, dims, spacing), dims,spacing,brain,familyPackage:p,
+  return {buffer:nifti(voxels, dims, spacing), dims,spacing,brain,
     label:String(p.label || '本機顯示影像').slice(0,100), kind:'JPEG 堆疊',
     notice:'PACS 顯示圖片堆疊。體積比例為展示設定；方向、切片間距與毫米尺度未校準，不可用於距離或手術路徑判斷。',
     note:'未校準影像堆疊 · 非解剖比例'};
@@ -158,15 +157,21 @@ async function show(data) {
   document.title = 'Medical 3D · Brain Explorer';
   document.body.dataset.ready = 'true';
   status('已載入 · 本機顯示');
-  showFamily(data.familyPackage);
 }
 
-async function guarded(work) {
-  if (loading) return;
+async function guarded(work, {throwOnError = false} = {}) {
+  if (loading) {
+    if (throwOnError) throw Error('正在載入影像，請稍後再試。');
+    return;
+  }
   stopRotation();loading=true; $('dataset').disabled=true; $('openFile').disabled=true;
   const controls=[...document.querySelectorAll('#previewSlice, #rotate, #reset, aside input, aside button, aside select, #cutControls input, #cutControls select, #cutControls button, #modes button, .slice-navigation input, .quick-views button')];
   controls.forEach(c=>c.disabled=true);
-  try { await work(); } catch(e) { failure(e); }
+  try { await work(); }
+  catch(e) {
+    failure(e);
+    if (throwOnError) throw e;
+  }
   finally {loading=false;$('dataset').disabled=false;$('openFile').disabled=false;controls.forEach(c=>c.disabled=false);}
 }
 
@@ -308,7 +313,7 @@ async function start(inputPackage,items=[]) {
   $('clipAxis').onchange=()=>{clipping();faceCut();};$('clip').oninput=clipping;$('faceCut').onclick=faceCut;$('reset').onclick=()=>guarded(reset);
   document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{stopRotation();nv.setRenderAzimuthElevation(...({front:[0,0],side:[90,0],top:[0,90]})[b.dataset.view]);});
   nv.onLocationChange=syncSlices;
-  if(inputPackage){for(const d of items)catalog.set(d.id,d);await guarded(async()=>show(await decodePackage(inputPackage)));return;}
+  if(inputPackage){for(const d of items)catalog.set(d.id,d);await guarded(async()=>show(await decodePackage(inputPackage)),{throwOnError:true});return;}
   const localHost=['localhost','127.0.0.1'].includes(location.hostname) || /^192\.168\./.test(location.hostname);
   let config;
   const r=await fetch(localHost?'./api/catalog':'./catalog.json',{cache:'no-store'});
@@ -330,4 +335,8 @@ async function start(inputPackage,items=[]) {
     $('lock').onclick=()=>location.reload();
   }else{addDatasets(config.datasets||[]);enter();if(config.datasets?.length){$('dataset').value=config.datasets.at(-1).id;$('dataset').dispatchEvent(new Event('change'));}else await guarded(()=>show(phantom()));}
 }
-export async function openExplorer(p,items=[]){if(!nv)await start(p,items);else await guarded(async()=>show(await decodePackage(p)));}
+export async function openExplorer(p,items=[]){
+  if(!nv)await start(p,items);
+  else await guarded(async()=>show(await decodePackage(p)),{throwOnError:true});
+}
+export function pauseExplorer(){stopRotation();}

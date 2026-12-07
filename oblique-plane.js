@@ -9,6 +9,11 @@ const SOURCE_SCALE = IMAGE_SIZE / DISPLAY_SIZE;
 const SOURCE_LAST = IMAGE_SIZE - 1;
 const EDGE_TOLERANCE = 1e-7;
 const AXES = ['x', 'y', 'z'];
+const WORLD_UP = new Vector3(0, 1, 0);
+const INSET_EYE = new Vector3(1, .84, 1.22).normalize();
+const INSET_RIGHT = new Vector3().crossVectors(WORLD_UP, INSET_EYE).normalize();
+const INSET_UP = new Vector3().crossVectors(INSET_EYE, INSET_RIGHT);
+const BOX_EDGE_DIRECTIONS = [1, 2, 4];
 
 function halfHeight(n) {
  return (n - 1) * SLICE_STEP / 2;
@@ -189,4 +194,93 @@ export function createObliqueSlice(canvas, n) {
   };
  }
  return {draw};
+}
+
+function sectionVertices(corners, edges, normal, offset) {
+ const distances = corners.map(corner => corner.dot(normal) - offset);
+ const points = [];
+ const add = point => {
+  if (!points.some(existing => existing.distanceToSquared(point) <= EDGE_TOLERANCE ** 2)) points.push(point);
+ };
+ for (const {from, to} of edges) {
+  const a = distances[from];
+  const b = distances[to];
+  if (Math.abs(a) <= EDGE_TOLERANCE) add(corners[from]);
+  if (Math.abs(b) <= EDGE_TOLERANCE) add(corners[to]);
+  if ((a < -EDGE_TOLERANCE && b > EDGE_TOLERANCE) || (a > EDGE_TOLERANCE && b < -EDGE_TOLERANCE)) {
+   add(corners[from].clone().lerp(corners[to], a / (a - b)));
+  }
+ }
+ if (points.length <= 2) return points;
+
+ const center = points.reduce((sum, point) => sum.add(point), new Vector3()).divideScalar(points.length);
+ const tangent = points[0].clone().sub(center).normalize();
+ const bitangent = new Vector3().crossVectors(normal, tangent).normalize();
+ const angle = point => Math.atan2(point.dot(bitangent) - center.dot(bitangent), point.dot(tangent) - center.dot(tangent));
+ return points.sort((a, b) => angle(a) - angle(b));
+}
+
+export function drawCutOrientation(canvas, normal, offset, n) {
+ const ctx = canvas.getContext('2d');
+ if (!ctx) return;
+ const {width, height} = canvas;
+ ctx.clearRect(0, 0, width, height);
+ if (width === 0 || height === 0 || n < 2) return;
+
+ const halfStack = halfHeight(n);
+ const corners = Array.from({length: 8}, (_, i) => new Vector3(
+  i & 1 ? HALF : -HALF,
+  i & 2 ? halfStack : -halfStack,
+  i & 4 ? HALF : -HALF,
+ ));
+ const edges = [];
+ for (let from = 0; from < corners.length; from++) {
+  for (const bit of BOX_EDGE_DIRECTIONS) {
+   if (!(from & bit)) edges.push({from, to: from | bit, front: from !== 0});
+  }
+ }
+ const scale = .38 * Math.min(
+  width / support(INSET_RIGHT, halfStack),
+  height / support(INSET_UP, halfStack),
+ );
+ const project = point => [
+  width / 2 + scale * point.dot(INSET_RIGHT),
+  height / 2 - scale * point.dot(INSET_UP),
+ ];
+ const vertices = corners.map(project);
+ function outline(front) {
+  ctx.beginPath();
+  for (const edge of edges) {
+   if (edge.front !== front) continue;
+   ctx.moveTo(...vertices[edge.from]);
+   ctx.lineTo(...vertices[edge.to]);
+  }
+  ctx.strokeStyle = front ? '#8da9bca6' : '#8da9bc45';
+  ctx.stroke();
+ }
+
+ ctx.save();
+ ctx.lineWidth = Math.min(width, height) / 72;
+ ctx.lineJoin = 'round';
+ ctx.lineCap = 'round';
+ outline(false);
+ const section = sectionVertices(corners, edges, normal, offset).map(project);
+ if (section.length) {
+  ctx.beginPath();
+  if (section.length === 1) {
+   ctx.arc(...section[0], ctx.lineWidth * 1.2, 0, Math.PI * 2);
+  } else {
+   ctx.moveTo(...section[0]);
+   for (const point of section.slice(1)) ctx.lineTo(...point);
+   if (section.length > 2) ctx.closePath();
+  }
+  ctx.fillStyle = '#75dacc6b';
+  if (section.length !== 2) ctx.fill();
+  ctx.lineWidth *= 1.35;
+  ctx.strokeStyle = '#9ff5e5';
+  ctx.stroke();
+  ctx.lineWidth /= 1.35;
+ }
+ outline(true);
+ ctx.restore();
 }
