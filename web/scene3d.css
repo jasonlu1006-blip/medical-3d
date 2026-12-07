@@ -1622,3 +1622,115 @@ body.spatial-mode {
     margin-top: 0;
   }
 }
+
+
+#spatial[data-audience="phone"] [data-phone-plane="oblique"] figcaption {
+  display: grid;
+  grid-template-areas: "title action" "qualifier action";
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 6px;
+}
+
+#spatial[data-audience="phone"] [data-phone-plane="oblique"] figcaption strong {
+  grid-area: title;
+  align-self: end;
+}
+
+#spatial[data-audience="phone"] [data-phone-plane="oblique"] .plane-kind {
+  grid-area: qualifier;
+  align-self: start;
+}
+
+#spatialObliqueExpand {
+  grid-area: action;
+  min-height: 44px;
+  padding: 4px 7px;
+  border: 1px solid #5e8c8e;
+  border-radius: 7px;
+  background: #172e39;
+  color: #d7f6f2;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+#spatial .is-oblique-enlarged #spatialObliqueExpand {
+  min-width: 62px;
+  padding-inline: 10px;
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged[data-phone-axis="oblique"][data-phone-view="cut"] {
+  grid-template-areas: "phone-title" "source" "phone-controls";
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged .spatial-view {
+  display: contents;
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged :is(
+  .spatial-stage, .spatial-phone-actions, .spatial-phone-modes, #spatialPhoneAxes
+) {
+  display: none;
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged .spatial-source {
+  width: min(100%, 680px);
+  max-width: none;
+  justify-self: center;
+  padding: clamp(8px, 1.4vw, 16px);
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged .spatial-source .source-image {
+  max-width: 640px;
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged .spatial-phone-controls {
+  grid-area: phone-controls;
+  grid-template-columns: minmax(0, 1fr);
+  align-self: start;
+  justify-self: center;
+  width: min(100%, 680px);
+  margin-top: 0;
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged .spatial-phone-slice {
+  grid-area: auto;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged .spatial-phone-slice > label {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+
+#spatial[data-audience="phone"] .is-oblique-enlarged #spatialPhoneObliqueControls {
+  grid-row: auto;
+}
+
+@media (orientation: landscape) and (min-width: 700px) {
+  #spatial[data-audience="phone"] .is-oblique-enlarged[data-phone-axis="oblique"][data-phone-view="cut"] {
+    grid-template-areas: "phone-title phone-title" "source phone-controls";
+    grid-template-columns: minmax(0, 1.28fr) minmax(270px, 0.72fr);
+    column-gap: 12px;
+  }
+
+  #spatial[data-audience="phone"] .is-oblique-enlarged .spatial-source .source-image {
+    max-width: min(100%, clamp(220px, calc(100dvh - 95px), 640px));
+  }
+
+  #spatial[data-audience="phone"] .is-oblique-enlarged #spatialPhoneObliqueControls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #spatial[data-audience="phone"] .is-oblique-enlarged #spatialPhoneFollowView {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
