@@ -1,8 +1,10 @@
 import * as T from './vendor/three-0.180.0/three.module.min.js';
 import {OrbitControls} from './vendor/three-0.180.0/OrbitControls.js';
-import {mountCaseGuide} from './family.js?v=20261202-guided3';
+import {mountCaseGuide} from './family.js?v=20261207-phone4';
+import {createPhoneMotion} from './phone-motion.js?v=20261207-phone4';
 const $=id=>document.getElementById(id);
-let active,callbacks={},generation=0,preferredAudience='guide';
+let active,callbacks={},generation=0;
+let preferredAudience=new URLSearchParams(location.search).get('view')==='phone'?'phone':'guide';
 export function configureScene(c){callbacks=c;}
 const vertex=`out vec3 worldPos;void main(){worldPos=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(worldPos,1.);}`;
 const fragment=`precision highp float;precision highp sampler3D;
@@ -56,6 +58,7 @@ function initLayout(p){
    <div class="spatial-audience" role="group" aria-label="閱讀模式">
     <button id="spatialGuide" type="button" aria-controls="spatialWorkspace">家屬解說</button>
     <button id="spatialReview" type="button" aria-controls="spatialWorkspace">專業閱片</button>
+    <button id="spatialPhone" type="button" aria-controls="spatialWorkspace">手機 3D</button>
    </div>
    <div class="spatial-study">
     <label class="sr-only" for="spatialStudy">檢查日期</label><select id="spatialStudy"></select>
@@ -63,7 +66,11 @@ function initLayout(p){
    </div>
   </header>
 
-  <main class="spatial-workspace" id="spatialWorkspace" data-guide-step="overview">
+  <main class="spatial-workspace" id="spatialWorkspace" data-guide-step="overview" data-phone-view="whole">
+   <section class="spatial-phone-header" aria-labelledby="spatialPhoneTitle">
+    <h1 id="spatialPhoneTitle">手機 3D</h1>
+    <p id="spatialPhoneStatus" role="status">拖曳旋轉，雙指捏合縮放。</p>
+   </section>
    <section class="case-guide" id="spatialGuidePanel" aria-label="家屬影像解說"></section>
    <header class="spatial-view-header">
     <div>
@@ -88,13 +95,33 @@ function initLayout(p){
    <section class="spatial-view" aria-label="MRI 立體示意">
     <div class="spatial-stage" id="spatialStage">
      <span class="spatial-guide-visual-label">MRI 立體示意 · 方向與比例未校準</span>
-     <canvas id="spatialCanvas" aria-label="可拖曳旋轉的 MRI 立體示意"></canvas>
+     <canvas id="spatialCanvas" tabindex="-1" aria-label="MRI 立體示意"></canvas>
      <div class="spatial-tools">
       <button id="spatialRotate" aria-pressed="false" aria-label="自動旋轉" title="自動旋轉" disabled>↻</button>
       <button id="spatialHome" aria-label="重設視角" title="重設視角" disabled>⌂</button>
+      <button class="spatial-phone-zoom" id="spatialPhoneZoomIn" type="button" aria-label="放大模型" title="放大模型" disabled>+</button>
+      <button class="spatial-phone-zoom" id="spatialPhoneZoomOut" type="button" aria-label="縮小模型" title="縮小模型" disabled>−</button>
      </div>
      <div class="spatial-tag" id="spatialTag" hidden><i></i><span></span></div>
      <p class="spatial-render-status" id="spatialRenderStatus" role="status">正在載入立體影像…</p>
+    </div>
+    <div class="spatial-phone-controls">
+     <div class="spatial-phone-actions">
+      <button id="spatialPhoneMotion" type="button" aria-pressed="false" disabled>開啟手機感測</button>
+      <button id="spatialPhoneCenter" type="button" disabled>校正角度</button>
+      <button id="spatialPhonePan" type="button" aria-pressed="false" disabled>拖移模型</button>
+     </div>
+     <div class="spatial-phone-modes" role="group" aria-label="手機影像模式">
+      <button id="spatialPhoneWhole" type="button" aria-pressed="true">整顆腦</button>
+      <button id="spatialPhoneCut" type="button" aria-pressed="false">剖面</button>
+     </div>
+     <div class="spatial-phone-slice" id="spatialPhoneSliceRow" hidden>
+      <label for="spatialPhoneSlice">切片</label>
+      <output id="spatialPhoneFrame" for="spatialPhoneSlice"></output>
+      <button id="spatialPhonePrev" type="button" aria-label="上一張切片">−</button>
+      <input id="spatialPhoneSlice" type="range" min="0" max="${p.framesBase64.length-1}">
+      <button id="spatialPhoneNext" type="button" aria-label="下一張切片">+</button>
+     </div>
     </div>
     <div class="spatial-volume-actions">
      <nav class="spatial-modes" aria-label="立體觀看方式">
@@ -337,12 +364,21 @@ export async function showSpatial(p){
  const workspace=$('spatialWorkspace'),status=$('spatialRenderStatus'),reformatStatus=$('spatialReformatStatus');
  const opacity=$('spatialOpacity'),modes=workspace.querySelectorAll('[data-spatial]');
  const reformats=[reformattedView($('spatialAcrossY'),n,'y'),reformattedView($('spatialAcrossX'),n,'x')];
- const section=$('spatial'),guideButton=$('spatialGuide'),reviewButton=$('spatialReview');
+ const section=$('spatial'),guideButton=$('spatialGuide'),reviewButton=$('spatialReview'),phoneButton=$('spatialPhone');
+ const phoneSlice=$('spatialPhoneSlice'),phoneFrame=$('spatialPhoneFrame');
+ const motionButton=$('spatialPhoneMotion'),centerButton=$('spatialPhoneCenter'),panButton=$('spatialPhonePan');
  const evidenceFrame=$('spatialEvidenceFrame'),evidenceKind=$('spatialEvidenceKind'),evidencePoint=$('spatialEvidencePoint');
  const firstFrame=Number.isSafeInteger(p.firstFrameNumber)&&p.firstFrameNumber>=0?p.firstFrameNumber:null;
  let selected=reference,point=reference,mode='cut',guides=true,loadedFrame=-1;
  let guideStep='overview',guideMarker=true,reviewMarker=true,reviewLayout='volume',reviewPosition;
  let renderer,stack,editingOrigin,paintRequest=0;
+ let phoneView='whole',phonePan=false,motionState='off';
+ const phoneInstructions={
+  waiting:'等候手機動作感測。手指仍可操作。',
+  unavailable:'目前沒有動作感測資料。可用手指操作。',
+  denied:'動作感測權限未開放。可用手指操作。',
+  fallback:'目前以 MRI 原片查看，可逐張切換。'
+ };
  const guided=mountCaseGuide($('spatialGuidePanel'),p,{
   onStep:showGuideStep,
   onMarkerToggle(visible){guideMarker=visible;refresh();},
@@ -393,25 +429,54 @@ export async function showSpatial(p){
  }
 
  function setAudience(audience,{initial=false,followGuide=false}={}){
-  if(audience===preferredAudience&&!initial&&!followGuide)return;
+  const oldAudience=preferredAudience;
+  if(audience===oldAudience&&!initial&&!followGuide)return;
   if(editingOrigin)cancelEditing();
-  if(preferredAudience==='review'&&audience==='guide'){
+  if(oldAudience==='review'&&audience!=='review'){
    reviewPosition={point,selected};
   }
+  if(oldAudience==='phone'&&audience!=='phone')renderer?.motion.stop();
   preferredAudience=audience;
   section.dataset.audience=audience;
   guideButton.setAttribute('aria-pressed',String(audience==='guide'));
   reviewButton.setAttribute('aria-pressed',String(audience==='review'));
+  phoneButton.setAttribute('aria-pressed',String(audience==='phone'));
   overlay.tabIndex=audience==='review'?0:-1;
+  renderer?.setPhoneMode(audience==='phone',phonePan);
   setLayout(reviewLayout);
   if(audience==='guide'){
    showGuideStep(guideStep);
    renderer?.home();
-  }else{
-   ({point,selected}=followGuide||!reviewPosition?{point:reference,selected:reference}:reviewPosition);
+  }else if(audience==='review'){
+   if(followGuide||initial||oldAudience!=='phone'){
+    ({point,selected}=followGuide||!reviewPosition?{point:reference,selected:reference}:reviewPosition);
+   }
    updateSelection();
+  }else{
+   setPhoneView(phoneView);
   }
   if(!initial)window.scrollTo(0,0);
+  renderer?.resize();
+  refresh();
+ }
+
+ function showMotionState(state){
+  motionState=state;
+  const listening=state==='active'||state==='waiting';
+  motionButton.setAttribute('aria-pressed',String(listening));
+  motionButton.textContent=listening?'關閉手機感測':'開啟手機感測';
+  centerButton.disabled=state!=='active';
+  const touch=phonePan?'拖曳平移':'拖曳旋轉';
+  $('spatialPhoneStatus').textContent=phoneInstructions[state]||
+   (state==='active'?'轉動手機換角度，'+touch+'，雙指捏合縮放。':touch+'，雙指捏合縮放。');
+ }
+
+ function setPhoneView(next){
+  phoneView=next;
+  workspace.dataset.phoneView=next;
+  $('spatialPhoneWhole').setAttribute('aria-pressed',String(next==='whole'));
+  $('spatialPhoneCut').setAttribute('aria-pressed',String(next==='cut'));
+  $('spatialPhoneSliceRow').hidden=next!=='cut';
   renderer?.resize();
   refresh();
  }
@@ -432,7 +497,7 @@ export async function showSpatial(p){
 
  function drawOverlay(marker){
   context.clearRect(0,0,IMAGE_SIZE,IMAGE_SIZE);
-  const readingMarker=preferredAudience==='guide'?guideMarker:reviewMarker;
+  const readingMarker=preferredAudience==='guide'?guideMarker:preferredAudience==='phone'||reviewMarker;
   if(point.frame===reference.frame&&readingMarker){
    context.strokeStyle=REFERENCE_COLOR;
    context.lineWidth=4;
@@ -451,23 +516,31 @@ export async function showSpatial(p){
    source.src=`data:image/jpeg;base64,${p.framesBase64[point.frame]}`;
    $('spatialSlice').value=point.frame;
    $('spatialFrame').textContent=`${point.frame+1} / ${n}`;
-   $('spatialSlice').setAttribute('aria-valuetext',`第 ${point.frame+1} 張，共 ${n} 張`);
+   const frameLabel='第 '+(point.frame+1)+' 張，共 '+n+' 張';
+   $('spatialSlice').setAttribute('aria-valuetext',frameLabel);
+   phoneSlice.value=point.frame;
+   phoneSlice.setAttribute('aria-valuetext',frameLabel);
+   phoneFrame.textContent=(point.frame+1)+' / '+n;
+   $('spatialPhonePrev').disabled=point.frame===0;
+   $('spatialPhoneNext').disabled=point.frame===n-1;
   }
   const savedPoint=selected&&selected!==reference;
   const review=preferredAudience==='review';
+  const phone=preferredAudience==='phone';
   const showMarker=review&&(guides||!editor.hidden||!!savedPoint);
   drawOverlay(showMarker);
   if(stack&&review)for(const view of reformats)view.draw(stack,point,showMarker,guides);
   $('spatialActiveLabel').textContent=selected?selected.name:`目前位置 · 原片第 ${point.frame+1} 張`;
   const caption=$('spatialCaption');
-  const readingMarker=review?reviewMarker:guideMarker;
+  const readingMarker=review?reviewMarker:phone||guideMarker;
   caption.hidden=point.frame!==reference.frame||!readingMarker;
   caption.textContent='橙框標示這次解說使用的原片參考區。';
   if(review)drawEvidence();
   let marker=null;
   if(review&&!editor.hidden)marker={...point,name:'新定位點'};
   else if(review&&(savedPoint||guides&&!selected))marker={...point,name:selected?.name||'目前位置'};
-  renderer?.update(review?mode:'overview',point.frame,marker,review?Number(opacity.value)/70:1,readingMarker);
+  const volumeMode=review?mode:phone&&phoneView==='cut'?'cut':'overview';
+  renderer?.update(volumeMode,point.frame,marker,review?Number(opacity.value)/70:1,readingMarker);
  }
 
  function refresh(){
@@ -540,7 +613,7 @@ export async function showSpatial(p){
  }
 
  function moveTo(next){
-  if(preferredAudience!=='review')return;
+  if(preferredAudience==='guide')return;
   point={
    x:clamp(next.x,IMAGE_SIZE-1),
    y:clamp(next.y,IMAGE_SIZE-1),
@@ -551,7 +624,7 @@ export async function showSpatial(p){
    updateSelection();
   }
   renderer?.pause();
-  if(mode==='whole')setMode('cut');
+  if(preferredAudience==='review'&&mode==='whole')setMode('cut');
   refresh();
  }
 
@@ -645,6 +718,27 @@ export async function showSpatial(p){
  };
  guideButton.onclick=()=>setAudience('guide');
  reviewButton.onclick=()=>setAudience('review');
+ phoneButton.onclick=()=>setAudience('phone');
+ motionButton.onclick=()=>{
+  if(!renderer)return;
+  if(motionState==='waiting'||motionState==='active')renderer.motion.stop();
+  else renderer.motion.start();
+ };
+ centerButton.onclick=()=>{
+  renderer?.motion.calibrate();
+  $('spatialPhoneStatus').textContent='已校正目前角度。轉動手機查看。';
+ };
+ panButton.onclick=()=>{
+  phonePan=!phonePan;
+  panButton.setAttribute('aria-pressed',String(phonePan));
+  renderer?.setPhoneMode(true,phonePan);
+  showMotionState(motionState);
+ };
+ $('spatialPhoneWhole').onclick=()=>setPhoneView('whole');
+ $('spatialPhoneCut').onclick=()=>setPhoneView('cut');
+ $('spatialPhonePrev').onclick=()=>moveTo({...point,frame:point.frame-1});
+ $('spatialPhoneNext').onclick=()=>moveTo({...point,frame:point.frame+1});
+ phoneSlice.oninput=()=>moveTo({...point,frame:Number(phoneSlice.value)});
  $('spatialReviewMarker').onclick=e=>{
   reviewMarker=!reviewMarker;
   e.currentTarget.setAttribute('aria-pressed',String(reviewMarker));
@@ -673,7 +767,10 @@ export async function showSpatial(p){
  setMode('cut');
  setAudience(preferredAudience,{initial:true});
  active={
-  pause:()=>renderer?.pause(),
+  pause(){
+   renderer?.pause();
+   renderer?.motion.stop();
+  },
   resize:()=>renderer?.resize(),
   dispose(){
    cancelAnimationFrame(paintRequest);
@@ -688,7 +785,25 @@ export async function showSpatial(p){
   $('spatialReformatNote').hidden=false;
   refresh();
   if(!decoded.volume)throw Error('腦部遮罩無法載入');
-  renderer=buildRenderer(p,reference,decoded.volume,decoded.res,(x,y)=>moveTo({...point,x,y}));
+  renderer=buildRenderer(p,reference,decoded.volume,decoded.res,{
+   onPick(x,y){moveTo({...point,x,y});},
+   onMotionState:showMotionState,
+   onVolumeAvailable(available){
+    motionButton.disabled=!available;
+    panButton.disabled=!available;
+    $('spatialPhoneWhole').disabled=!available;
+    workspace.classList.toggle('guide-fallback',!available);
+    guided.setVolumeAvailable(available);
+    if(!available){
+     setPhoneView('cut');
+     showMotionState('fallback');
+    }else if(motionState==='fallback'){
+     showMotionState('off');
+    }
+   }
+  });
+  motionButton.disabled=panButton.disabled=false;
+  renderer.setPhoneMode(preferredAudience==='phone',phonePan);
   status.hidden=true;
   opacity.disabled=false;
   renderer.resize();
@@ -704,13 +819,17 @@ export async function showSpatial(p){
   $('spatialStage').classList.add('is-unavailable');
   workspace.classList.add('guide-fallback');
   guided.setVolumeAvailable?.(false);
+  $('spatialPhoneWhole').disabled=true;
+  setPhoneView('cut');
+  showMotionState('fallback');
   for(const button of modes)button.disabled=true;
  }
  $('spatial').dataset.ready='true';
 }
-function buildRenderer(p,reference,values,res,onPick){
+function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvailable}){
  const canvas=$('spatialCanvas'),stage=$('spatialStage'),tag=$('spatialTag');
  const rotate=$('spatialRotate'),home=$('spatialHome');
+ const zoomIn=$('spatialPhoneZoomIn'),zoomOut=$('spatialPhoneZoomOut');
  const n=p.framesBase64.length;
  const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:true,powerPreference:'high-performance'});
  renderer.setPixelRatio(Math.min(devicePixelRatio,innerWidth<700?1:1.35));
@@ -789,6 +908,9 @@ function buildRenderer(p,reference,values,res,onPick){
  ring.position.y=-height/2-13;
  scene.add(ring);
 
+ const motion=createPhoneMotion({camera,controls,onState:onMotionState});
+ let phoneMode=false;
+ let phonePan=false;
  const referenceWorld=toWorld(reference.x,reference.y,reference.frame);
  const projected=new T.Vector3();
  let marked,request=0,dirty=true,last=0,renderable=false,currentFrame=reference.frame;
@@ -816,7 +938,9 @@ function buildRenderer(p,reference,values,res,onPick){
   request=requestAnimationFrame(tick);
   if(!renderable||document.hidden||!document.body.classList.contains('spatial-mode')||time-last<33)return;
   last=time;
-  if(controls.update()||dirty){
+  const tilted=phoneMode&&motion.update(time);
+  const moved=controls.update();
+  if(tilted||moved||dirty){
    render();
    dirty=false;
   }
@@ -847,7 +971,7 @@ function buildRenderer(p,reference,values,res,onPick){
  function pick(e){
   const candidate=press?.id===e.pointerId;
   checkMovement(e);
-  const tapped=candidate&&!!press;
+  const tapped=candidate&&!!press&&!phonePan;
   press=null;
   const cutY=uniforms.cutY.value;
   if(!tapped||!uniforms.showPlane.value||camera.position.y<=cutY)return;
@@ -871,41 +995,100 @@ function buildRenderer(p,reference,values,res,onPick){
  canvas.addEventListener('pointercancel',cancelPick);
  const observer=new ResizeObserver(resize);
  observer.observe(stage);
- controls.addEventListener('start',pause);
+ controls.addEventListener('start',()=>{
+  pause();
+  if(phoneMode)motion.suspendGesture();
+ });
+ controls.addEventListener('end',()=>{
+  if(phoneMode)motion.resumeGesture();
+ });
  controls.addEventListener('change',()=>dirty=true);
  const renderStatus=$('spatialRenderStatus');
  function contextLost(e){
   e.preventDefault();
   pause();
+  motion.stop();
+  zoomIn.disabled=zoomOut.disabled=true;
+  onVolumeAvailable(false);
   renderStatus.textContent='立體顯示已中斷。可繼續查看切面，或重新整理以恢復立體影像。';
   renderStatus.hidden=false;
  }
  function contextRestored(){
   renderStatus.hidden=true;
+  zoomIn.disabled=zoomOut.disabled=false;
+  onVolumeAvailable(true);
   dirty=true;
  }
  canvas.addEventListener('webglcontextlost',contextLost);
  canvas.addEventListener('webglcontextrestored',contextRestored);
- rotate.disabled=home.disabled=false;
+ rotate.disabled=home.disabled=zoomIn.disabled=zoomOut.disabled=false;
  rotate.onclick=()=>{
   controls.autoRotate=!controls.autoRotate;
   rotate.setAttribute('aria-pressed',String(controls.autoRotate));
   dirty=true;
  };
+ const offset=new T.Vector3();
+ function zoomView(multiplier){
+  const distance=camera.position.distanceTo(controls.target);
+  const next=T.MathUtils.clamp(distance*multiplier,controls.minDistance,controls.maxDistance);
+  offset.copy(camera.position).sub(controls.target).setLength(next);
+  camera.position.copy(controls.target).add(offset);
+  controls.update();
+  dirty=true;
+ }
  function resetView(){
   pause();
   camera.position.set(210,220,260);
   controls.target.set(0,0,0);
   controls.update();
+  motion.calibrate();
   dirty=true;
  }
+ function phoneKeys(event){
+  if(!phoneMode)return;
+  const arrows={ArrowLeft:-1,ArrowRight:1,ArrowUp:-1,ArrowDown:1};
+  if(event.key in arrows){
+   const spherical=new T.Spherical().setFromVector3(offset.copy(camera.position).sub(controls.target));
+   const direction=arrows[event.key];
+   if(event.key==='ArrowLeft'||event.key==='ArrowRight')spherical.theta+=direction*.1;
+   else spherical.phi+=direction*.1;
+   spherical.makeSafe();
+   camera.position.copy(controls.target).add(offset.setFromSpherical(spherical));
+   controls.update();
+   motion.calibrate();
+   dirty=true;
+  }else if(event.key==='+'||event.key==='='){
+   zoomView(.88);
+  }else if(event.key==='-'){
+   zoomView(1/.88);
+  }else if(event.key==='Home'){
+   resetView();
+  }else{
+   return;
+  }
+  event.preventDefault();
+ }
+ function setPhoneMode(enabled,pan){
+  phoneMode=enabled;
+  phonePan=enabled&&pan;
+  canvas.tabIndex=enabled?0:-1;
+  controls.enablePan=enabled;
+  controls.maxTargetRadius=enabled?155:Infinity;
+  controls.touches.ONE=phonePan?T.TOUCH.PAN:T.TOUCH.ROTATE;
+  controls.mouseButtons.LEFT=phonePan?T.MOUSE.PAN:T.MOUSE.ROTATE;
+ }
  home.onclick=resetView;
+ zoomIn.onclick=()=>zoomView(.88);
+ zoomOut.onclick=()=>zoomView(1/.88);
+ canvas.addEventListener('keydown',phoneKeys);
  request=requestAnimationFrame(tick);
 
  return {
   pause,
   resize,
   home:resetView,
+  motion,
+  setPhoneMode,
   update(mode,frame,point,opacity,readingMarker){
    currentFrame=frame;
    const strength={locate:.08,overview:1.15,cut:3,whole:3};
@@ -922,7 +1105,9 @@ function buildRenderer(p,reference,values,res,onPick){
   dispose(){
    cancelAnimationFrame(request);
    observer.disconnect();
+   motion.dispose();
    controls.dispose();
+   canvas.removeEventListener('keydown',phoneKeys);
    canvas.removeEventListener('pointerdown',startPick);
    canvas.removeEventListener('pointermove',checkMovement);
    canvas.removeEventListener('pointerup',pick);

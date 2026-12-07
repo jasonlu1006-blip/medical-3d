@@ -1123,8 +1123,9 @@ body.spatial-mode {
   }
 
   .spatial-audience button {
-    flex: 1;
-    padding-inline: 6px;
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: 5px;
   }
 
   #spatial {
@@ -1204,4 +1205,214 @@ body.spatial-mode {
 .spatial-workbench-actions #spatialOpenEvidenceReview {
   border-color: #42646c;
   color: #c1efe8;
+}
+
+
+#spatial:not([data-audience="phone"]) :is(.spatial-phone-header, .spatial-phone-controls, .spatial-phone-zoom),
+#spatial[data-audience="phone"] :is(
+  .case-guide, .spatial-view-header, .spatial-workbench-actions,
+  .spatial-volume-actions, .spatial-sidebar, .spatial-evidence,
+  .spatial-plane.is-reformat, .spatial-slice-controls, .spatial-editor,
+  #spatialReformatStatus, #spatialReformatNote, #spatialRotate
+),
+#spatial[data-audience="phone"] .spatial-workspace:not([data-phone-view="cut"], .guide-fallback) .spatial-source,
+#spatial[data-audience="phone"] .spatial-workspace:not([data-phone-view="cut"]) .spatial-phone-slice {
+  display: none;
+}
+
+#spatial[data-audience="phone"] .spatial-workspace {
+  --phone-stage-height: clamp(350px, calc(100dvh - 264px), 680px);
+  grid-template-areas: "phone-title" "viewer" "source";
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  max-width: 1280px;
+  padding-block: 14px 20px;
+}
+
+.spatial-phone-header {
+  grid-area: phone-title;
+  position: static;
+  display: block;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.spatial-phone-header h1 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 640;
+  line-height: 1.25;
+}
+
+#spatialPhoneStatus {
+  min-height: 1.45em;
+  margin: 4px 0 0;
+  color: #b7cbd3;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+#spatial[data-audience="phone"] .spatial-view {
+  display: block;
+}
+
+#spatial[data-audience="phone"] .spatial-stage {
+  min-height: 0;
+  height: var(--phone-stage-height);
+  border-color: #3a5462;
+}
+
+#spatial[data-audience="phone"] .spatial-tools {
+  flex-direction: row;
+}
+
+#spatial[data-audience="phone"] #spatialCanvas {
+  cursor: grab;
+}
+
+#spatial[data-audience="phone"] #spatialCanvas:active {
+  cursor: grabbing;
+}
+
+#spatial[data-audience="phone"] #spatialCanvas:focus-visible {
+  outline: 2px solid var(--spatial-teal);
+}
+
+#spatial[data-audience="phone"] #spatialStage.is-unavailable {
+  height: clamp(90px, 15dvh, 140px);
+}
+
+.spatial-phone-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.spatial-phone-actions,
+.spatial-phone-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.spatial-phone-modes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.spatial-phone-controls button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid #45616d;
+  border-radius: 8px;
+  background: #142532;
+  color: #e5eff0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+#spatial .spatial-phone-controls button[aria-pressed="true"] {
+  border-color: #68bdb0;
+  background: #20433f;
+  color: #d4f5ed;
+}
+
+#spatialPhoneMotion {
+  border-color: #75b4ad;
+  color: #ddfcf5;
+}
+
+.spatial-phone-slice {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+}
+
+.spatial-phone-slice button {
+  min-width: 44px;
+}
+
+#spatialPhoneSlice {
+  min-width: 0;
+  min-height: 44px;
+  accent-color: var(--spatial-amber);
+}
+
+#spatialPhoneFrame {
+  color: var(--spatial-amber);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+#spatial[data-audience="phone"] .spatial-source {
+  width: min(100%, 320px);
+}
+
+#spatial[data-audience="phone"] .spatial-plane-grid {
+  display: block;
+}
+
+#spatial[data-audience="phone"] .spatial-source .source-image {
+  max-width: 260px;
+  margin-inline: auto;
+}
+
+#spatial[data-audience="phone"] #spatialOverlay {
+  pointer-events: none;
+}
+
+@media (min-width: 761px) {
+  #spatial[data-audience="phone"] .spatial-workspace:is([data-phone-view="cut"], .guide-fallback) {
+    grid-template-areas: "phone-title phone-title" "viewer source";
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 0.32fr);
+    gap: 12px 16px;
+  }
+}
+
+@media (max-width: 760px) {
+  #spatial[data-audience="phone"] .spatial-workspace {
+    --phone-stage-height: clamp(265px, calc(100dvh - 388px), 540px);
+    gap: 9px;
+    padding-block: 10px 16px;
+  }
+
+  #spatialPhoneStatus {
+    min-height: 2.9em;
+    font-size: 13px;
+  }
+
+  .spatial-phone-controls {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .spatial-phone-controls button {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+
+  #spatial[data-audience="phone"] .spatial-source {
+    justify-self: center;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 680px) {
+  #spatial[data-audience="phone"] .spatial-workspace[data-phone-view="cut"] {
+    --phone-stage-height: clamp(190px, 34dvh, 340px);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 550px) {
+  #spatial[data-audience="phone"] .spatial-workspace {
+    --phone-stage-height: clamp(235px, 56dvh, 340px);
+  }
 }
