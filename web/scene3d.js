@@ -1,19 +1,21 @@
 import * as T from './vendor/three-0.180.0/three.module.min.js';
 import {OrbitControls} from './vendor/three-0.180.0/OrbitControls.js';
-import {mountCaseGuide} from './family.js?v=20261207-phone4';
 import {createPhoneMotion} from './phone-motion.js?v=20261207-phone4';
 import {
- DISPLAY_SIZE,IMAGE_SIZE,SLICE_STEP,createObliqueSlice,makeObliquePlane,moveObliquePoint,pointInOblique
-} from './oblique-plane.js?v=20261207-detail1';
+ DISPLAY_SIZE,IMAGE_SIZE,SLICE_STEP,createObliqueSlice,drawCutOrientation,makeObliquePlane,moveObliquePoint,pointInOblique
+} from './oblique-plane.js?v=20261207-angle1';
 const $=id=>document.getElementById(id);
 let active,callbacks={},generation=0;
 const entry=new URLSearchParams(location.search);
-let preferredAudience=entry.get('view')==='phone'?'phone':'guide';
+const initialView=entry.get('view');
+const compactViewer=matchMedia('(max-width: 760px), (hover: none) and (pointer: coarse)');
+const landscapeViewer=matchMedia('(orientation: landscape) and (min-width: 700px)');
+let preferredAudience=initialView==='phone'||initialView!=='web'&&compactViewer.matches?'phone':'review';
 let openOblique=preferredAudience==='phone'&&entry.get('plane')==='oblique';
 const phonePlanes={
- source:{key:'frame',axis:1,label:'原片方向'},
- y:{key:'y',axis:2,label:'橫向重切'},
- x:{key:'x',axis:0,label:'縱向重切'},
+ source:{key:'frame',normal:new T.Vector3(0,1,0),yaw:0,pitch:90,label:'原片方向'},
+ y:{key:'y',normal:new T.Vector3(0,0,1),yaw:0,pitch:0,label:'橫向重切'},
+ x:{key:'x',normal:new T.Vector3(1,0,0),yaw:90,pitch:0,label:'縱向重切'},
  oblique:{label:'自由斜切'}
 };
 export function configureScene(c){callbacks=c;}
@@ -103,11 +105,10 @@ function initLayout(p){
  container.dataset.audience=preferredAudience;
  container.innerHTML=`
   <header class="spatial-header">
-   <div class="spatial-brand"><span>M³</span><div>MEDICAL 3D<small>腦部影像解說</small></div></div>
-   <div class="spatial-audience" role="group" aria-label="閱讀模式">
-    <button id="spatialGuide" type="button" aria-controls="spatialWorkspace">家屬解說</button>
-    <button id="spatialReview" type="button" aria-controls="spatialWorkspace">專業閱片</button>
-    <button id="spatialPhone" type="button" aria-controls="spatialWorkspace">手機 3D</button>
+   <div class="spatial-brand"><span>M³</span><div>MEDICAL 3D<small>腦部 MRI</small></div></div>
+   <div class="spatial-audience" role="group" aria-label="檢視版本">
+    <button id="spatialReview" type="button" aria-controls="spatialWorkspace">網頁版</button>
+    <button id="spatialPhone" type="button" aria-controls="spatialWorkspace">手機版</button>
    </div>
    <div class="spatial-study">
     <label class="sr-only" for="spatialStudy">檢查日期</label><select id="spatialStudy"></select>
@@ -115,12 +116,11 @@ function initLayout(p){
    </div>
   </header>
 
-  <main class="spatial-workspace" id="spatialWorkspace" data-guide-step="overview" data-phone-view="cut" data-phone-axis="source">
+  <main class="spatial-workspace" id="spatialWorkspace" data-phone-view="cut" data-phone-axis="source">
    <section class="spatial-phone-header" aria-labelledby="spatialPhoneTitle">
-    <h1 id="spatialPhoneTitle">手機 3D</h1>
+    <h1 id="spatialPhoneTitle">MRI 切片</h1>
     <p id="spatialPhoneStatus" role="status">拖曳旋轉，雙指捏合縮放。</p>
    </section>
-   <section class="case-guide" id="spatialGuidePanel" aria-label="家屬影像解說"></section>
    <header class="spatial-view-header">
     <div>
      <h1 id="spatialTitle" tabindex="-1">腦部 MRI 閱片</h1>
@@ -139,11 +139,9 @@ function initLayout(p){
     <button id="spatialReviewMarker" type="button" aria-pressed="true">參考框</button>
     <button id="spatialOpenEvidenceReview" type="button" aria-controls="spatialEvidence">核對來源</button>
     <button id="spatialOpenLocations" aria-controls="spatialSidebar" type="button">定位清單</button>
-    <button id="spatialReport" type="button" class="spatial-report">報告說明</button>
    </div>
    <section class="spatial-view" aria-label="MRI 立體示意">
     <div class="spatial-stage" id="spatialStage">
-     <span class="spatial-guide-visual-label">MRI 立體示意 · 方向與比例未校準</span>
      <canvas id="spatialCanvas" tabindex="-1" aria-label="MRI 立體示意"></canvas>
      <div class="spatial-tools">
       <button id="spatialRotate" aria-pressed="false" aria-label="自動旋轉" title="自動旋轉" disabled>↻</button>
@@ -152,6 +150,14 @@ function initLayout(p){
       <button class="spatial-phone-zoom" id="spatialPhoneZoomOut" type="button" aria-label="縮小模型" title="縮小模型" disabled>−</button>
      </div>
      <div class="spatial-tag" id="spatialTag" hidden><i></i><span></span></div>
+     <aside class="spatial-cut-angle" id="spatialCutAngle" aria-labelledby="spatialCutAngleTitle" hidden>
+      <strong id="spatialCutAngleTitle">切面角度</strong>
+      <canvas id="spatialCutAngleDiagram" width="176" height="128" aria-hidden="true"></canvas>
+      <div class="spatial-cut-angle-values">
+       <span>水平 <output id="spatialCutAngleYaw" aria-live="off"></output></span>
+       <span>垂直 <output id="spatialCutAnglePitch" aria-live="off"></output></span>
+      </div>
+     </aside>
      <p class="spatial-render-status" id="spatialRenderStatus" role="status">正在載入立體影像…</p>
     </div>
     <div class="spatial-phone-controls">
@@ -275,7 +281,8 @@ function initLayout(p){
   <footer class="spatial-footer">
    <details>
     <summary>影像來源與定位範圍</summary>
-    <p>本次立體示意由 ${p.framesBase64.length} 張 MRI 顯示圖與候選腦部遮罩建立。兩張重切示意由同一組顯示圖取樣，按原片順序排列。影像比例、病人方向與毫米尺度未校準。橙框是這次解說使用的原片閱讀區域。自加定位點會保留到網頁重新載入或鎖定。</p>
+    <p>立體示意由 ${p.framesBase64.length} 張 MRI 顯示圖與候選腦部遮罩建立。重切由同一組顯示圖取樣。影像比例、病人方向與毫米尺度未校準。橙框標示原片的報告參考區域。自加定位點會保留到網頁重新載入或鎖定。</p>
+    <button id="spatialExplorer" type="button" ${preferredAudience==='phone'?'hidden':''}>進階閱片工具</button>
    </details>
   </footer>`;
  for(const option of $('dataset').options){
@@ -287,10 +294,7 @@ function initLayout(p){
  $('spatialStudy').value=$('dataset').value;
  $('spatialStudy').onchange=e=>callbacks.onStudy?.(e.target.value);
  $('spatialLock').onclick=()=>location.reload();
- $('spatialReport').onclick=()=>{
-  setSpatialVisible(false);
-  callbacks.onReport?.(p);
- };
+ $('spatialExplorer').onclick=()=>callbacks.onExplorer?.(p);
 }
 
 export function setSpatialVisible(yes){
@@ -298,8 +302,6 @@ export function setSpatialVisible(yes){
  document.body.classList.toggle('spatial-mode',yes);
  if(yes){
   window.scrollTo(0,0);
-  document.body.classList.remove('family-mode');
-  $('family')?.setAttribute('hidden','');
   active?.resize();
  }else{
   active?.pause();
@@ -313,6 +315,17 @@ function clamp(value,max){
 
 function reformatIndex(position){
  return Math.floor(position*DISPLAY_SIZE/IMAGE_SIZE);
+}
+
+function sliceHeight(frame,n){
+ return (n-1)*SLICE_STEP/2-frame*SLICE_STEP;
+}
+
+function cutGeometry(plane,point,oblique,n){
+ if(plane==='oblique')return oblique;
+ const {normal,key}=phonePlanes[plane];
+ const offset=plane==='source'?sliceHeight(point.frame,n):reformatIndex(point[key])+.5-DISPLAY_SIZE/2;
+ return {normal,offset};
 }
 
 function drawCrosshair(ctx,x,y,guides){
@@ -453,7 +466,11 @@ export async function showSpatial(p){
  // Preserve the display JPEG grid for current studies and cap larger stacks at 32 MiB.
  const stackSide=n<=64?IMAGE_SIZE:512;
  const reformats=[reformattedView($('spatialAcrossY'),n,'y',stackSide),reformattedView($('spatialAcrossX'),n,'x',stackSide)];
- const section=$('spatial'),guideButton=$('spatialGuide'),reviewButton=$('spatialReview'),phoneButton=$('spatialPhone');
+ const section=$('spatial'),reviewButton=$('spatialReview'),phoneButton=$('spatialPhone');
+ const stage=$('spatialStage'),anglePane=$('spatialCutAngle'),angleDiagram=$('spatialCutAngleDiagram');
+ const imagePane=source.closest('.spatial-source');
+ const phoneControls=section.querySelector('.spatial-phone-controls');
+ const angleYaw=$('spatialCutAngleYaw'),anglePitch=$('spatialCutAnglePitch');
  const phoneSlice=$('spatialPhoneSlice'),phoneFrame=$('spatialPhoneFrame');
  const phoneAxes=$('spatialPhoneAxes'),phoneAxisButtons=phoneAxes.querySelectorAll('button');
  const yawInput=$('spatialPhoneYaw'),pitchInput=$('spatialPhonePitch'),followButton=$('spatialPhoneFollowView');
@@ -464,7 +481,7 @@ export async function showSpatial(p){
  const evidenceFrame=$('spatialEvidenceFrame'),evidenceKind=$('spatialEvidenceKind'),evidencePoint=$('spatialEvidencePoint');
  const firstFrame=Number.isSafeInteger(p.firstFrameNumber)&&p.firstFrameNumber>=0?p.firstFrameNumber:null;
  let selected=reference,point=reference,mode='cut',guides=true,loadedFrame=-1;
- let guideStep='overview',guideMarker=true,reviewMarker=true,reviewLayout='volume',reviewPosition;
+ let reviewMarker=true,reviewLayout='volume',lastAngle;
  let renderer,stack,editingOrigin,paintRequest=0,detailTimer=0;
  let phoneView='cut',phoneAxis='source',phonePan=false,motionState='off';
  let yaw=35,pitch=25,followView=false,visitedOblique=false;
@@ -475,16 +492,6 @@ export async function showSpatial(p){
   denied:'動作感測權限未開放。可用手指操作。',
   fallback:'目前以 2D 切片查看。'
  };
- const guided=mountCaseGuide($('spatialGuidePanel'),p,{
-  onStep:showGuideStep,
-  onMarkerToggle(visible){guideMarker=visible;refresh();},
-  onReview:()=>{
-   setLayout('original');
-   setAudience('review',{followGuide:true});
-   $('spatialTitle').focus({preventScroll:true});
-  },
-  onFullReport:()=>$('spatialReport').click()
- });
  $('spatialEvidenceDate').textContent=guide.date||'未提供日期';
  const series=p.seriesNumber;
  $('spatialEvidenceSeries').textContent=series!==undefined&&series!==null&&String(series).trim()
@@ -512,43 +519,19 @@ export async function showSpatial(p){
   ?'此影像包提供報告整理，完整原文需回原系統查看。'
   :'此影像包提供報告整理。可依上方索引回原系統查看全文。';
 
- function showGuideStep(next){
-  if(!['overview','image','findings'].includes(next))return;
-  guideStep=next;
-  workspace.dataset.guideStep=next;
-  selected=point=reference;
-  updateSelection();
-  guided.show(next);
-  renderer?.pause();
-  renderer?.resize();
-  refresh();
- }
-
- function setAudience(audience,{initial=false,followGuide=false}={}){
+ function setAudience(audience,{initial=false}={}){
   const oldAudience=preferredAudience;
-  if(audience===oldAudience&&!initial&&!followGuide)return;
+  if(audience===oldAudience&&!initial)return;
   if(editingOrigin)cancelEditing();
-  if(oldAudience==='review'&&audience!=='review'){
-   reviewPosition={point,selected};
-  }
   if(oldAudience==='phone'&&audience!=='phone')renderer?.motion.stop();
   preferredAudience=audience;
   section.dataset.audience=audience;
-  guideButton.setAttribute('aria-pressed',String(audience==='guide'));
   reviewButton.setAttribute('aria-pressed',String(audience==='review'));
   phoneButton.setAttribute('aria-pressed',String(audience==='phone'));
-  overlay.tabIndex=audience==='guide'?-1:0;
+  $('spatialExplorer').hidden=audience!=='review';
   renderer?.setPhoneMode(audience==='phone',phonePan);
   setLayout(reviewLayout);
-  if(audience==='guide'){
-   showGuideStep(guideStep);
-   renderer?.home();
-  }else if(audience==='review'){
-   if(followGuide||initial||oldAudience!=='phone'){
-    ({point,selected}=followGuide||!reviewPosition?{point:reference,selected:reference}:reviewPosition);
-   }
-   updateSelection();
-  }else{
+  if(audience==='phone'){
    if(!initial&&phoneAxis==='oblique')oblique=makeObliquePlane(yaw,pitch,point,n);
    setPhoneView(phoneView);
   }
@@ -579,6 +562,7 @@ export async function showSpatial(p){
   workspace.dataset.phoneView=next;
   $('spatialPhoneWhole').setAttribute('aria-pressed',String(next==='whole'));
   $('spatialPhoneCut').setAttribute('aria-pressed',String(next==='cut'));
+  $('spatialPhoneTitle').textContent=next==='cut'?'MRI 切片':'全腦 3D';
   phoneAxes.hidden=next!=='cut';
   $('spatialPhoneSliceRow').hidden=next!=='cut';
   showObliqueControls();
@@ -713,7 +697,7 @@ export async function showSpatial(p){
 
  function drawOverlay(marker){
   context.clearRect(0,0,IMAGE_SIZE,IMAGE_SIZE);
-  const readingMarker=preferredAudience==='guide'?guideMarker:preferredAudience==='phone'||reviewMarker;
+  const readingMarker=preferredAudience==='phone'||reviewMarker;
   if(point.frame===reference.frame&&readingMarker){
    context.strokeStyle=REFERENCE_COLOR;
    context.lineWidth=4;
@@ -724,6 +708,26 @@ export async function showSpatial(p){
   if(marker){
    drawCrosshair(context,point.x+.5,point.y+.5,guides);
   }
+ }
+
+ function drawAngle(plane,geometry,visible){
+  anglePane.hidden=!visible;
+  if(!visible)return;
+  const enlarged=workspace.classList.contains('is-oblique-enlarged');
+  const docked=enlarged||workspace.classList.contains('guide-fallback');
+  let host=stage;
+  if(enlarged&&landscapeViewer.matches)host=phoneControls;
+  else if(docked)host=imagePane;
+  if(anglePane.parentElement!==host)host.append(anglePane);
+  anglePane.classList.toggle('is-docked',docked);
+  if(anglePane.dataset.plane!==plane)anglePane.dataset.plane=plane;
+  const angle=plane==='oblique'?{yaw,pitch}:phonePlanes[plane];
+  const key=`${plane}:${angle.yaw}:${angle.pitch}:${geometry.offset}`;
+  if(key===lastAngle)return;
+  lastAngle=key;
+  angleYaw.value=`${angle.yaw}°`;
+  anglePitch.value=`${angle.pitch}°`;
+  drawCutOrientation(angleDiagram,geometry.normal,geometry.offset,n);
  }
 
  function draw(){
@@ -756,7 +760,7 @@ export async function showSpatial(p){
   if(phone)drawPhoneSlice();
   $('spatialActiveLabel').textContent=selected?selected.name:`目前位置 · 原片第 ${point.frame+1} 張`;
   const caption=$('spatialCaption');
-  const readingMarker=review?reviewMarker:phone||guideMarker;
+  const readingMarker=phone||reviewMarker;
   caption.hidden=point.frame!==reference.frame||!readingMarker||phone&&phoneAxis!=='source';
   caption.textContent='橙框標示這次解說使用的原片參考區。';
   if(review)drawEvidence();
@@ -765,7 +769,10 @@ export async function showSpatial(p){
   else if(review&&(savedPoint||guides&&!selected))marker={...point,name:selected?.name||'目前位置'};
   else if(phoneCut&&(phoneAxis!=='source'||point!==reference))marker={...point,name:'目前切片位置'};
   const volumeMode=review?mode:phoneCut?'cut':'overview';
-  renderer?.update(volumeMode,point,phoneCut?phoneAxis:'source',oblique,marker,review?Number(opacity.value)/70:1,readingMarker);
+  const plane=phoneCut?phoneAxis:'source';
+  const geometry=cutGeometry(plane,point,oblique,n);
+  drawAngle(plane,geometry,phoneCut||review&&reviewLayout==='volume'&&mode!=='whole');
+  renderer?.update(volumeMode,point,plane,geometry,marker,review?Number(opacity.value)/70:1,readingMarker);
  }
 
  function refresh(){
@@ -838,7 +845,6 @@ export async function showSpatial(p){
  }
 
  function moveTo(next,{keepObliqueOffset=false}={}){
-  if(preferredAudience==='guide')return;
   point={
    x:clamp(next.x,IMAGE_SIZE-1),
    y:clamp(next.y,IMAGE_SIZE-1),
@@ -948,7 +954,6 @@ export async function showSpatial(p){
   list.firstElementChild.focus();
   $('spatialLocationStatus').textContent=`已移除 ${removed.name}`;
  };
- guideButton.onclick=()=>setAudience('guide');
  reviewButton.onclick=()=>setAudience('review');
  phoneButton.onclick=()=>setAudience('phone');
  motionButton.onclick=()=>{
@@ -1014,6 +1019,7 @@ export async function showSpatial(p){
   if(stack&&showingOblique()&&!section.hidden)refresh();
  });
  obliqueResize.observe(obliqueCanvas);
+ landscapeViewer.addEventListener('change',refresh);
  active={
   pause(){
    renderer?.pause();
@@ -1024,6 +1030,7 @@ export async function showSpatial(p){
    cancelAnimationFrame(paintRequest);
    window.clearTimeout(detailTimer);
    obliqueResize.disconnect();
+   landscapeViewer.removeEventListener('change',refresh);
    renderer?.dispose();
   }
  };
@@ -1046,7 +1053,6 @@ export async function showSpatial(p){
     followButton.disabled=!available;
     $('spatialPhoneWhole').disabled=!available;
     workspace.classList.toggle('guide-fallback',!available);
-    guided.setVolumeAvailable(available);
     if(!available){
      followView=false;
      setPhoneView('cut');
@@ -1074,7 +1080,6 @@ export async function showSpatial(p){
   followButton.disabled=true;
   $('spatialStage').classList.add('is-unavailable');
   workspace.classList.add('guide-fallback');
-  guided.setVolumeAvailable?.(false);
   $('spatialPhoneWhole').disabled=true;
   setPhoneView('cut');
   showMotionState('fallback');
@@ -1107,7 +1112,7 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onViewChange
  controls.autoRotateSpeed=.65;
 
  const height=(n-1)*SLICE_STEP;
- const sliceY=frame=>height/2-frame*SLICE_STEP;
+ const sliceY=frame=>sliceHeight(frame,n);
  const toWorld=(x,y,frame)=>new T.Vector3(
   (x/IMAGE_SIZE-.5)*DISPLAY_SIZE,
   sliceY(frame)+.8,
@@ -1375,24 +1380,16 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onViewChange
   holdPreview,
   setPhoneMode,
   viewAngles,
-  update(mode,point,plane,obliquePlane,marker,opacity,readingMarker){
-   const {axis,key}=phonePlanes[plane];
-   let position;
-   if(plane==='oblique'){
-    position=obliquePlane.offset;
-    cutPlane.normal.copy(obliquePlane.normal);
-   }else{
-    position=plane==='source'?sliceY(point.frame):reformatIndex(point[key])+.5-DISPLAY_SIZE/2;
-    cutPlane.normal.set(0,0,0).setComponent(axis,1);
-   }
+  update(mode,point,plane,geometry,marker,opacity,readingMarker){
+   cutPlane.normal.copy(geometry.normal);
    const strength={locate:.08,overview:1.15,cut:3,whole:3};
    uniforms.strength.value=strength[mode]*opacity;
    uniforms.cutting.value=mode==='cut';
    uniforms.showPlane.value=mode!=='whole'&&mode!=='overview';
    uniforms.exposePlane.value=plane==='oblique';
    uniforms.cutNormal.value.copy(cutPlane.normal);
-   uniforms.cutOffset.value=position;
-   cutPlane.constant=-position;
+   uniforms.cutOffset.value=geometry.offset;
+   cutPlane.constant=-geometry.offset;
    locator.visible=mode!=='whole'&&plane==='source'&&point.frame===reference.frame&&readingMarker;
    marked=marker;
    pin.visible=mode!=='whole'&&!!marked;
