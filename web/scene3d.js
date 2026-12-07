@@ -2,16 +2,68 @@ import * as T from './vendor/three-0.180.0/three.module.min.js';
 import {OrbitControls} from './vendor/three-0.180.0/OrbitControls.js';
 import {mountCaseGuide} from './family.js?v=20261207-phone4';
 import {createPhoneMotion} from './phone-motion.js?v=20261207-phone4';
+import {
+ DISPLAY_SIZE,IMAGE_SIZE,SLICE_STEP,createObliqueSlice,makeObliquePlane,moveObliquePoint,pointInOblique
+} from './oblique-plane.js?v=20261207-oblique1';
 const $=id=>document.getElementById(id);
 let active,callbacks={},generation=0;
-let preferredAudience=new URLSearchParams(location.search).get('view')==='phone'?'phone':'guide';
+const entry=new URLSearchParams(location.search);
+let preferredAudience=entry.get('view')==='phone'?'phone':'guide';
+let openOblique=preferredAudience==='phone'&&entry.get('plane')==='oblique';
+const phonePlanes={
+ source:{key:'frame',axis:1,label:'原片方向'},
+ y:{key:'y',axis:2,label:'橫向重切'},
+ x:{key:'x',axis:0,label:'縱向重切'},
+ oblique:{label:'自由斜切'}
+};
 export function configureScene(c){callbacks=c;}
 const vertex=`out vec3 worldPos;void main(){worldPos=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(worldPos,1.);}`;
 const fragment=`precision highp float;precision highp sampler3D;
-uniform sampler3D volume;uniform vec3 eye;uniform vec3 extent;uniform float strength;uniform float depth;uniform float cutY;uniform bool cutting;uniform bool showPlane;
+uniform sampler3D volume;uniform vec3 eye;uniform vec3 extent;uniform float strength;uniform float depth;
+uniform vec3 cutNormal;uniform float cutOffset;uniform bool cutting;uniform bool showPlane;uniform bool exposePlane;
 in vec3 worldPos;out vec4 outColor;
 float signalAt(vec3 p){vec3 uv=vec3(p.x/extent.x+.5,.5-p.z/extent.z,.5-p.y/extent.y);uv.z=(uv.z*(depth-1.)+.5)/depth;return texture(volume,uv).r;}
-void main(){vec3 ray=normalize(worldPos-eye);vec3 inv=1./ray;vec3 nearV=(-extent*.5-eye)*inv,farV=(extent*.5-eye)*inv;vec3 lo=min(nearV,farV),hi=max(nearV,farV);float begin=max(max(lo.x,lo.y),lo.z);float end=min(min(hi.x,hi.y),hi.z);begin=max(begin,0.);if(end<=begin)discard;float dt=(end-begin)/192.;float planeT=(cutY-eye.y)/ray.y;vec4 accum=vec4(0.);for(int i=0;i<192;i++){float t=begin+(float(i)+.5)*dt;vec3 p=eye+ray*t;if(showPlane&&planeT>=t-dt*.5&&planeT<t+dt*.5){float pv=signalAt(eye+ray*planeT);if(pv>.035){accum.rgb+=(1.-accum.a)*vec3(pv);accum.a=1.;break;}}if(cutting&&p.y>cutY)continue;float v=signalAt(p);if(v<.035)continue;float a=smoothstep(.06,.48,v)*strength*.095*dt;vec3 n=vec3(signalAt(p+vec3(1.5,0,0))-signalAt(p-vec3(1.5,0,0)),signalAt(p+vec3(0,2.5,0))-signalAt(p-vec3(0,2.5,0)),signalAt(p+vec3(0,0,1.5))-signalAt(p-vec3(0,0,1.5)));float light=.65+.5*abs(dot(normalize(n+vec3(.00001)),normalize(vec3(-.5,1.,.7))));vec3 color=mix(vec3(.32,.38,.41),vec3(1.,.88,.74),smoothstep(.03,.60,v))*light;accum.rgb+=(1.-accum.a)*color*a;accum.a+=(1.-accum.a)*a;if(accum.a>.98)break;}if(accum.a<.008)discard;outColor=vec4(accum.rgb/max(accum.a,.001),accum.a);}`;
+void main(){
+ vec3 ray=normalize(worldPos-eye);
+ vec3 inv=1./ray;
+ vec3 nearV=(-extent*.5-eye)*inv,farV=(extent*.5-eye)*inv;
+ vec3 lo=min(nearV,farV),hi=max(nearV,farV);
+ float begin=max(max(max(lo.x,lo.y),lo.z),0.);
+ float end=min(min(hi.x,hi.y),hi.z);
+ if(end<=begin)discard;
+ float dt=(end-begin)/192.;
+ float normalRay=dot(ray,cutNormal);
+ float eyeSide=dot(eye,cutNormal)-cutOffset;
+ float planeT=abs(normalRay)>.00001?-eyeSide/normalRay:-1.;
+ float clipSign=exposePlane&&eyeSide<0.?-1.:1.;
+ bool hitPlane=showPlane&&planeT>=begin-.0001&&planeT<=end+.0001;
+ int planeStep=int(clamp((planeT-begin)/dt,0.,191.));
+ vec4 accum=vec4(0.);
+ for(int i=0;i<192;i++){
+  float t=begin+(float(i)+.5)*dt;
+  vec3 p=eye+ray*t;
+  if(hitPlane&&i==planeStep){
+   float pv=signalAt(eye+ray*planeT);
+   if(pv>.035){accum.rgb+=(1.-accum.a)*vec3(pv);accum.a=1.;break;}
+  }
+  if(cutting&&(dot(p,cutNormal)-cutOffset)*clipSign>0.)continue;
+  float v=signalAt(p);
+  if(v<.035)continue;
+  float a=smoothstep(.06,.48,v)*strength*.095*dt;
+  vec3 n=vec3(
+   signalAt(p+vec3(1.5,0,0))-signalAt(p-vec3(1.5,0,0)),
+   signalAt(p+vec3(0,2.5,0))-signalAt(p-vec3(0,2.5,0)),
+   signalAt(p+vec3(0,0,1.5))-signalAt(p-vec3(0,0,1.5))
+  );
+  float light=.65+.5*abs(dot(normalize(n+vec3(.00001)),normalize(vec3(-.5,1.,.7))));
+  vec3 color=mix(vec3(.32,.38,.41),vec3(1.,.88,.74),smoothstep(.03,.60,v))*light;
+  accum.rgb+=(1.-accum.a)*color*a;
+  accum.a+=(1.-accum.a)*a;
+  if(accum.a>.98)break;
+ }
+ if(accum.a<.008)discard;
+ outColor=vec4(accum.rgb/max(accum.a,.001),accum.a);
+}`;
 function readMask(info,n){
  if(info?.format!=='brain-candidate-v1'||info.geometryVerified!==false||info.mask?.voxels!==n)throw Error('缺少相符的候選腦部遮罩');
  const r=info.mask,raw=atob(r.runs),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));if(bytes.length%4)throw Error('遮罩資料不完整');
@@ -19,9 +71,6 @@ function readMask(info,n){
  for(let i=0;i<bytes.length;i+=4){const size=view.getUint32(i,true);if(!size||offset+size>n)throw Error('遮罩長度錯誤');if(value)mask.fill(1,offset,offset+size);offset+=size;value=1-value;}if(offset!==n)throw Error('遮罩長度錯誤');return mask;
 }
 
-const IMAGE_SIZE=768;
-const DISPLAY_SIZE=256;
-const SLICE_STEP=4;
 const POINT_COLOR='#75dacc';
 const REFERENCE_COLOR='#ffca8e';
 const marksByStudy=new WeakMap();
@@ -66,7 +115,7 @@ function initLayout(p){
    </div>
   </header>
 
-  <main class="spatial-workspace" id="spatialWorkspace" data-guide-step="overview" data-phone-view="whole">
+  <main class="spatial-workspace" id="spatialWorkspace" data-guide-step="overview" data-phone-view="cut" data-phone-axis="source">
    <section class="spatial-phone-header" aria-labelledby="spatialPhoneTitle">
     <h1 id="spatialPhoneTitle">手機 3D</h1>
     <p id="spatialPhoneStatus" role="status">拖曳旋轉，雙指捏合縮放。</p>
@@ -112,11 +161,28 @@ function initLayout(p){
       <button id="spatialPhonePan" type="button" aria-pressed="false" disabled>拖移模型</button>
      </div>
      <div class="spatial-phone-modes" role="group" aria-label="手機影像模式">
-      <button id="spatialPhoneWhole" type="button" aria-pressed="true">整顆腦</button>
-      <button id="spatialPhoneCut" type="button" aria-pressed="false">剖面</button>
+      <button id="spatialPhoneWhole" type="button" aria-pressed="false">整顆腦</button>
+      <button id="spatialPhoneCut" type="button" aria-pressed="true">切片</button>
      </div>
-     <div class="spatial-phone-slice" id="spatialPhoneSliceRow" hidden>
-      <label for="spatialPhoneSlice">切片</label>
+     <div class="spatial-phone-axes" id="spatialPhoneAxes" role="group" aria-label="切片方向">
+      <button id="spatialPhoneAxisSource" type="button" aria-pressed="true" data-phone-axis="source">原片方向</button>
+      <button id="spatialPhoneAxisY" type="button" aria-pressed="false" data-phone-axis="y" disabled>橫向重切</button>
+      <button id="spatialPhoneAxisX" type="button" aria-pressed="false" data-phone-axis="x" disabled>縱向重切</button>
+      <button id="spatialPhoneAxisOblique" type="button" aria-pressed="false" data-phone-axis="oblique" disabled>自由斜切</button>
+     </div>
+     <div id="spatialPhoneObliqueControls" class="spatial-phone-angle-row" role="group" aria-label="自由斜切角度" hidden>
+      <button id="spatialPhoneFollowView" type="button" aria-pressed="false">跟隨視角</button>
+      <div class="spatial-phone-angle">
+       <label for="spatialPhoneYaw">水平角度</label><output id="spatialPhoneYawValue" for="spatialPhoneYaw">35°</output>
+       <input id="spatialPhoneYaw" type="range" min="-180" max="180" step="0.5" value="35">
+      </div>
+      <div class="spatial-phone-angle">
+       <label for="spatialPhonePitch">垂直角度</label><output id="spatialPhonePitchValue" for="spatialPhonePitch">25°</output>
+       <input id="spatialPhonePitch" type="range" min="-90" max="90" step="0.5" value="25">
+      </div>
+     </div>
+     <div class="spatial-phone-slice" id="spatialPhoneSliceRow">
+      <label id="spatialPhoneSliceLabel" for="spatialPhoneSlice">切片</label>
       <output id="spatialPhoneFrame" for="spatialPhoneSlice"></output>
       <button id="spatialPhonePrev" type="button" aria-label="上一張切片">−</button>
       <input id="spatialPhoneSlice" type="range" min="0" max="${p.framesBase64.length-1}">
@@ -137,20 +203,24 @@ function initLayout(p){
    </section>
    <aside class="spatial-source" aria-label="MRI 切面">
     <div class="spatial-plane-grid">
-     <figure class="spatial-plane is-original">
+     <figure class="spatial-plane is-original" data-phone-plane="source">
       <figcaption class="source-title"><strong>MRI 原片</strong><output id="spatialFrame"></output></figcaption>
       <div class="source-image">
        <img id="spatialSource" width="768" height="768" alt="目前的 MRI 原片">
        <canvas id="spatialOverlay" width="768" height="768" tabindex="0" aria-label="MRI 原片定位" aria-describedby="spatialText"></canvas>
       </div>
      </figure>
-     <figure class="spatial-plane is-reformat">
+     <figure class="spatial-plane is-reformat" data-phone-plane="y">
       <figcaption class="source-title"><strong>橫向重切</strong><span class="plane-kind">示意</span></figcaption>
       <div class="source-image"><canvas id="spatialAcrossY" width="256" height="256" tabindex="0" aria-label="橫向重切定位" aria-describedby="spatialText"></canvas></div>
      </figure>
-     <figure class="spatial-plane is-reformat">
+     <figure class="spatial-plane is-reformat" data-phone-plane="x">
       <figcaption class="source-title"><strong>縱向重切</strong><span class="plane-kind">示意</span></figcaption>
       <div class="source-image"><canvas id="spatialAcrossX" width="256" height="256" tabindex="0" aria-label="縱向重切定位" aria-describedby="spatialText"></canvas></div>
+     </figure>
+     <figure class="spatial-plane is-reformat" data-phone-plane="oblique" hidden>
+      <figcaption class="source-title"><strong>MRI 斜切重組</strong><span class="plane-kind">示意</span></figcaption>
+      <div class="source-image"><canvas id="spatialOblique" width="256" height="256" tabindex="0" aria-label="斜切影像定位" aria-describedby="spatialReformatNote"></canvas></div>
      </figure>
     </div>
     <p id="spatialReformatStatus" class="source-caption" role="status">正在準備重切影像…</p>
@@ -239,6 +309,10 @@ function clamp(value,max){
  return Math.max(0,Math.min(max,Math.round(value)));
 }
 
+function reformatIndex(position){
+ return Math.floor(position*DISPLAY_SIZE/IMAGE_SIZE);
+}
+
 function drawCrosshair(ctx,x,y,guides){
  const {width,height}=ctx.canvas;
  const gap=width/40;
@@ -274,7 +348,7 @@ function reformattedView(canvas,n,fixedAxis){
  const step=fixedAxis==='x'?DISPLAY_SIZE:1;
  let previousCut=-1;
  function draw(stack,point,marker,guides){
-  const cut=Math.floor(point[fixedAxis]*DISPLAY_SIZE/IMAGE_SIZE);
+  const cut=reformatIndex(point[fixedAxis]);
   if(cut!==previousCut){
    const offset=cut*(fixedAxis==='x'?1:DISPLAY_SIZE);
    for(let frame=0;frame<n;frame++){
@@ -293,7 +367,7 @@ function reformattedView(canvas,n,fixedAxis){
   canvas.dataset.frame=point.frame;
   if(marker)drawCrosshair(context,(point[otherAxis]+.5)/IMAGE_SIZE*canvas.width,(point.frame+.5)/n*canvas.height,guides);
  }
- return {canvas,draw,otherAxis};
+ return {canvas,draw,fixedAxis,otherAxis};
 }
 
 async function decodeStack(p,isCurrent){
@@ -366,18 +440,24 @@ export async function showSpatial(p){
  const reformats=[reformattedView($('spatialAcrossY'),n,'y'),reformattedView($('spatialAcrossX'),n,'x')];
  const section=$('spatial'),guideButton=$('spatialGuide'),reviewButton=$('spatialReview'),phoneButton=$('spatialPhone');
  const phoneSlice=$('spatialPhoneSlice'),phoneFrame=$('spatialPhoneFrame');
+ const phoneAxes=$('spatialPhoneAxes'),phoneAxisButtons=phoneAxes.querySelectorAll('button');
+ const yawInput=$('spatialPhoneYaw'),pitchInput=$('spatialPhonePitch'),followButton=$('spatialPhoneFollowView');
+ const obliqueCanvas=$('spatialOblique'),obliqueView=createObliqueSlice(obliqueCanvas,n);
+ const obliquePanel=$('spatialPhoneObliqueControls'),obliqueFigure=obliqueCanvas.closest('figure');
  const motionButton=$('spatialPhoneMotion'),centerButton=$('spatialPhoneCenter'),panButton=$('spatialPhonePan');
  const evidenceFrame=$('spatialEvidenceFrame'),evidenceKind=$('spatialEvidenceKind'),evidencePoint=$('spatialEvidencePoint');
  const firstFrame=Number.isSafeInteger(p.firstFrameNumber)&&p.firstFrameNumber>=0?p.firstFrameNumber:null;
  let selected=reference,point=reference,mode='cut',guides=true,loadedFrame=-1;
  let guideStep='overview',guideMarker=true,reviewMarker=true,reviewLayout='volume',reviewPosition;
  let renderer,stack,editingOrigin,paintRequest=0;
- let phoneView='whole',phonePan=false,motionState='off';
+ let phoneView='cut',phoneAxis='source',phonePan=false,motionState='off';
+ let yaw=35,pitch=25,followView=false,visitedOblique=false;
+ let oblique=makeObliquePlane(yaw,pitch,point,n);
  const phoneInstructions={
   waiting:'等候手機動作感測。手指仍可操作。',
   unavailable:'目前沒有動作感測資料。可用手指操作。',
   denied:'動作感測權限未開放。可用手指操作。',
-  fallback:'目前以 MRI 原片查看，可逐張切換。'
+  fallback:'目前以 2D 切片查看。'
  };
  const guided=mountCaseGuide($('spatialGuidePanel'),p,{
   onStep:showGuideStep,
@@ -441,7 +521,7 @@ export async function showSpatial(p){
   guideButton.setAttribute('aria-pressed',String(audience==='guide'));
   reviewButton.setAttribute('aria-pressed',String(audience==='review'));
   phoneButton.setAttribute('aria-pressed',String(audience==='phone'));
-  overlay.tabIndex=audience==='review'?0:-1;
+  overlay.tabIndex=audience==='guide'?-1:0;
   renderer?.setPhoneMode(audience==='phone',phonePan);
   setLayout(reviewLayout);
   if(audience==='guide'){
@@ -453,8 +533,10 @@ export async function showSpatial(p){
    }
    updateSelection();
   }else{
+   if(!initial&&phoneAxis==='oblique')oblique=makeObliquePlane(yaw,pitch,point,n);
    setPhoneView(phoneView);
   }
+  showObliqueControls();
   if(!initial)window.scrollTo(0,0);
   renderer?.resize();
   refresh();
@@ -467,8 +549,9 @@ export async function showSpatial(p){
   motionButton.textContent=listening?'關閉手機感測':'開啟手機感測';
   centerButton.disabled=state!=='active';
   const touch=phonePan?'拖曳平移':'拖曳旋轉';
-  $('spatialPhoneStatus').textContent=phoneInstructions[state]||
-   (state==='active'?'轉動手機換角度，'+touch+'，雙指捏合縮放。':touch+'，雙指捏合縮放。');
+  const viewingHint=state==='active'?'轉動手機換角度，'+touch+'，雙指捏合縮放。':touch+'，雙指捏合縮放。';
+  const obliqueHint=state==='active'?'轉動手機，斜切角度會跟著變。':phonePan?viewingHint:'拖曳 3D，斜切角度會跟著變。';
+  $('spatialPhoneStatus').textContent=phoneInstructions[state]||(showingOblique()&&followView?obliqueHint:viewingHint);
  }
 
  function setPhoneView(next){
@@ -476,9 +559,101 @@ export async function showSpatial(p){
   workspace.dataset.phoneView=next;
   $('spatialPhoneWhole').setAttribute('aria-pressed',String(next==='whole'));
   $('spatialPhoneCut').setAttribute('aria-pressed',String(next==='cut'));
+  phoneAxes.hidden=next!=='cut';
   $('spatialPhoneSliceRow').hidden=next!=='cut';
+  showObliqueControls();
+  syncViewAngles();
   renderer?.resize();
   refresh();
+ }
+
+ function setPhoneAxis(next){
+  if(next!=='source'&&!stack)return;
+  if(next==='oblique'&&phoneAxis!=='oblique'){
+   oblique=makeObliquePlane(yaw,pitch,point,n);
+   if(!visitedOblique)followView=!!renderer&&!followButton.disabled;
+   visitedOblique=true;
+  }
+  phoneAxis=next;
+  workspace.dataset.phoneAxis=next;
+  for(const button of phoneAxisButtons){
+   button.setAttribute('aria-pressed',String(button.dataset.phoneAxis===next));
+  }
+  showObliqueControls();
+  syncViewAngles();
+  refresh();
+ }
+
+ function showingOblique(){
+  return preferredAudience==='phone'&&phoneView==='cut'&&phoneAxis==='oblique';
+ }
+
+ function showObliqueControls(){
+  obliquePanel.hidden=obliqueFigure.hidden=!showingOblique();
+  followButton.setAttribute('aria-pressed',String(followView));
+  if(preferredAudience==='phone')showMotionState(motionState);
+ }
+
+ function setObliqueAngles(nextYaw,nextPitch){
+  if(nextYaw===yaw&&nextPitch===pitch)return;
+  yaw=nextYaw;
+  pitch=nextPitch;
+  yawInput.value=yaw;
+  pitchInput.value=pitch;
+  $('spatialPhoneYawValue').textContent=`${yaw}°`;
+  $('spatialPhonePitchValue').textContent=`${pitch}°`;
+  yawInput.setAttribute('aria-valuetext',`${yaw} 度`);
+  pitchInput.setAttribute('aria-valuetext',`${pitch} 度`);
+  oblique=makeObliquePlane(yaw,pitch,point,n);
+  refresh();
+ }
+
+ function syncViewAngles(){
+  if(!followView||!showingOblique()||!renderer)return;
+  const angles=renderer.viewAngles();
+  setObliqueAngles(Math.round(angles.yaw*2)/2,Math.round(angles.pitch*2)/2);
+ }
+
+ function phoneSliceLimit(){
+  if(phoneAxis==='source')return n-1;
+  if(phoneAxis==='oblique')return Math.ceil(oblique.limit*2);
+  return DISPLAY_SIZE-1;
+ }
+
+ function phoneSliceIndex(){
+  if(phoneAxis==='source')return point.frame;
+  if(phoneAxis==='oblique')return clamp((oblique.offset/oblique.limit+1)*phoneSliceLimit()/2,phoneSliceLimit());
+  return reformatIndex(point[phonePlanes[phoneAxis].key]);
+ }
+
+ function drawPhoneSlice(){
+  const index=phoneSliceIndex();
+  const count=phoneSliceLimit()+1;
+  const obliqueDepth=phoneAxis==='oblique';
+  phoneSlice.max=count-1;
+  phoneSlice.value=index;
+  $('spatialPhoneSliceLabel').textContent=obliqueDepth?'深度':'切片';
+  phoneSlice.setAttribute('aria-valuetext',obliqueDepth?`深度 ${index+1}，共 ${count} 格`:`${phonePlanes[phoneAxis].label}，第 ${index+1} 張，共 ${count} 張`);
+  phoneFrame.textContent=`${index+1} / ${count}`;
+  $('spatialPhonePrev').disabled=index===0;
+  $('spatialPhoneNext').disabled=index===count-1;
+ }
+
+ function movePhoneSlice(index){
+  if(phoneAxis==='oblique'){
+   const max=phoneSliceLimit();
+   const offset=(2*clamp(index,max)/max-1)*oblique.limit;
+   const next=moveObliquePoint(oblique,point,offset,n);
+   oblique={...oblique,offset};
+   moveTo(next,{keepObliqueOffset:true});
+   return;
+  }
+  const key=phonePlanes[phoneAxis].key;
+  if(key==='frame')moveTo({...point,frame:index});
+  else{
+   const center=(clamp(index,DISPLAY_SIZE-1)+.5)*IMAGE_SIZE/DISPLAY_SIZE;
+   moveTo({...point,[key]:Math.floor(center)});
+  }
  }
 
  function revealEvidence(){
@@ -518,29 +693,35 @@ export async function showSpatial(p){
    $('spatialFrame').textContent=`${point.frame+1} / ${n}`;
    const frameLabel='第 '+(point.frame+1)+' 張，共 '+n+' 張';
    $('spatialSlice').setAttribute('aria-valuetext',frameLabel);
-   phoneSlice.value=point.frame;
-   phoneSlice.setAttribute('aria-valuetext',frameLabel);
-   phoneFrame.textContent=(point.frame+1)+' / '+n;
-   $('spatialPhonePrev').disabled=point.frame===0;
-   $('spatialPhoneNext').disabled=point.frame===n-1;
   }
   const savedPoint=selected&&selected!==reference;
   const review=preferredAudience==='review';
   const phone=preferredAudience==='phone';
-  const showMarker=review&&(guides||!editor.hidden||!!savedPoint);
+  const phoneCut=phone&&phoneView==='cut';
+  const showMarker=phoneCut||review&&(guides||!editor.hidden||!!savedPoint);
   drawOverlay(showMarker);
-  if(stack&&review)for(const view of reformats)view.draw(stack,point,showMarker,guides);
+  if(stack){
+   for(const view of reformats){
+    if(review||phoneCut&&view.fixedAxis===phoneAxis)view.draw(stack,point,showMarker,phoneCut||guides);
+   }
+   if(showingOblique()){
+    const {u,v}=obliqueView.draw(stack,oblique,point);
+    drawCrosshair(obliqueCanvas.getContext('2d'),u*obliqueCanvas.width,v*obliqueCanvas.height,true);
+   }
+  }
+  if(phone)drawPhoneSlice();
   $('spatialActiveLabel').textContent=selected?selected.name:`目前位置 · 原片第 ${point.frame+1} 張`;
   const caption=$('spatialCaption');
   const readingMarker=review?reviewMarker:phone||guideMarker;
-  caption.hidden=point.frame!==reference.frame||!readingMarker;
+  caption.hidden=point.frame!==reference.frame||!readingMarker||phone&&phoneAxis!=='source';
   caption.textContent='橙框標示這次解說使用的原片參考區。';
   if(review)drawEvidence();
   let marker=null;
   if(review&&!editor.hidden)marker={...point,name:'新定位點'};
   else if(review&&(savedPoint||guides&&!selected))marker={...point,name:selected?.name||'目前位置'};
-  const volumeMode=review?mode:phone&&phoneView==='cut'?'cut':'overview';
-  renderer?.update(volumeMode,point.frame,marker,review?Number(opacity.value)/70:1,readingMarker);
+  else if(phoneCut&&(phoneAxis!=='source'||point!==reference))marker={...point,name:'目前切片位置'};
+  const volumeMode=review?mode:phoneCut?'cut':'overview';
+  renderer?.update(volumeMode,point,phoneCut?phoneAxis:'source',oblique,marker,review?Number(opacity.value)/70:1,readingMarker);
  }
 
  function refresh(){
@@ -612,13 +793,14 @@ export async function showSpatial(p){
   refresh();
  }
 
- function moveTo(next){
+ function moveTo(next,{keepObliqueOffset=false}={}){
   if(preferredAudience==='guide')return;
   point={
    x:clamp(next.x,IMAGE_SIZE-1),
    y:clamp(next.y,IMAGE_SIZE-1),
    frame:clamp(next.frame,n-1)
   };
+  if(!keepObliqueOffset&&showingOblique())oblique=makeObliquePlane(yaw,pitch,point,n);
   if(!selected||selected.x!==point.x||selected.y!==point.y||selected.frame!==point.frame){
    selected=null;
    updateSelection();
@@ -675,6 +857,12 @@ export async function showSpatial(p){
   };
   bindArrows(view.canvas,view.otherAxis,'frame');
  }
+ obliqueCanvas.onclick=e=>{
+  if(!showingOblique())return;
+  const [u,v]=fractions(obliqueCanvas,e);
+  const next=pointInOblique(oblique,u,v,n);
+  if(next)moveTo(next,{keepObliqueOffset:true});
+ };
 
  $('spatialAdd').onclick=()=>{
   if(!editor.hidden){
@@ -736,9 +924,20 @@ export async function showSpatial(p){
  };
  $('spatialPhoneWhole').onclick=()=>setPhoneView('whole');
  $('spatialPhoneCut').onclick=()=>setPhoneView('cut');
- $('spatialPhonePrev').onclick=()=>moveTo({...point,frame:point.frame-1});
- $('spatialPhoneNext').onclick=()=>moveTo({...point,frame:point.frame+1});
- phoneSlice.oninput=()=>moveTo({...point,frame:Number(phoneSlice.value)});
+ for(const button of phoneAxisButtons)button.onclick=()=>setPhoneAxis(button.dataset.phoneAxis);
+ followButton.onclick=()=>{
+  followView=!followView;
+  showObliqueControls();
+  syncViewAngles();
+ };
+ yawInput.oninput=pitchInput.oninput=()=>{
+  followView=false;
+  showObliqueControls();
+  setObliqueAngles(Number(yawInput.value),Number(pitchInput.value));
+ };
+ $('spatialPhonePrev').onclick=()=>movePhoneSlice(phoneSliceIndex()-1);
+ $('spatialPhoneNext').onclick=()=>movePhoneSlice(phoneSliceIndex()+1);
+ phoneSlice.oninput=()=>movePhoneSlice(Number(phoneSlice.value));
  $('spatialReviewMarker').onclick=e=>{
   reviewMarker=!reviewMarker;
   e.currentTarget.setAttribute('aria-pressed',String(reviewMarker));
@@ -781,20 +980,24 @@ export async function showSpatial(p){
   const decoded=await decodeStack(p,()=>token===generation);
   if(!decoded)return;
   stack=decoded.stack;
+  for(const button of phoneAxisButtons)button.disabled=false;
   reformatStatus.hidden=true;
   $('spatialReformatNote').hidden=false;
   refresh();
   if(!decoded.volume)throw Error('腦部遮罩無法載入');
   renderer=buildRenderer(p,reference,decoded.volume,decoded.res,{
-   onPick(x,y){moveTo({...point,x,y});},
+   onPick(next){moveTo(next,{keepObliqueOffset:showingOblique()});},
    onMotionState:showMotionState,
+   onViewChange:syncViewAngles,
    onVolumeAvailable(available){
     motionButton.disabled=!available;
     panButton.disabled=!available;
+    followButton.disabled=!available;
     $('spatialPhoneWhole').disabled=!available;
     workspace.classList.toggle('guide-fallback',!available);
     guided.setVolumeAvailable(available);
     if(!available){
+     followView=false;
      setPhoneView('cut');
      showMotionState('fallback');
     }else if(motionState==='fallback'){
@@ -813,9 +1016,11 @@ export async function showSpatial(p){
   if(!stack){
    reformatStatus.textContent='重切影像無法載入。可繼續查看與標註原片。';
    $('spatialLayoutSlices').disabled=true;
+   setPhoneAxis('source');
    setLayout('volume');
   }
   status.textContent='立體影像目前無法顯示。仍可查看可用的切片和定位清單。';
+  followButton.disabled=true;
   $('spatialStage').classList.add('is-unavailable');
   workspace.classList.add('guide-fallback');
   guided.setVolumeAvailable?.(false);
@@ -824,9 +1029,13 @@ export async function showSpatial(p){
   showMotionState('fallback');
   for(const button of modes)button.disabled=true;
  }
+ if(openOblique&&stack&&preferredAudience==='phone'){
+  openOblique=false;
+  setPhoneAxis('oblique');
+ }
  $('spatial').dataset.ready='true';
 }
-function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvailable}){
+function buildRenderer(p,reference,values,res,{onPick,onMotionState,onViewChange,onVolumeAvailable}){
  const canvas=$('spatialCanvas'),stage=$('spatialStage'),tag=$('spatialTag');
  const rotate=$('spatialRotate'),home=$('spatialHome');
  const zoomIn=$('spatialPhoneZoomIn'),zoomOut=$('spatialPhoneZoomOut');
@@ -865,9 +1074,11 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvai
   extent:{value:new T.Vector3(DISPLAY_SIZE,height,DISPLAY_SIZE)},
   strength:{value:3},
   depth:{value:n},
-  cutY:{value:sliceY(reference.frame)},
+  cutNormal:{value:new T.Vector3(0,1,0)},
+  cutOffset:{value:sliceY(reference.frame)},
   cutting:{value:true},
-  showPlane:{value:true}
+  showPlane:{value:true},
+  exposePlane:{value:false}
  };
  const shader=new T.ShaderMaterial({
   glslVersion:T.GLSL3,vertexShader:vertex,fragmentShader:fragment,
@@ -912,8 +1123,15 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvai
  let phoneMode=false;
  let phonePan=false;
  const referenceWorld=toWorld(reference.x,reference.y,reference.frame);
- const projected=new T.Vector3();
- let marked,request=0,dirty=true,last=0,renderable=false,currentFrame=reference.frame;
+ const projected=new T.Vector3(),viewDirection=new T.Vector3();
+ let marked,request=0,dirty=true,last=0,renderable=false;
+ function viewAngles(){
+  viewDirection.subVectors(camera.position,controls.target).normalize();
+  return {
+   yaw:T.MathUtils.radToDeg(Math.atan2(viewDirection.x,viewDirection.z)),
+   pitch:T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(viewDirection.y,-1,1)))
+  };
+ }
  function render(){
   uniforms.eye.value.copy(camera.position);
   renderer.render(scene,camera);
@@ -940,6 +1158,7 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvai
   last=time;
   const tilted=phoneMode&&motion.update(time);
   const moved=controls.update();
+  if(phoneMode&&(moved||tilted))onViewChange();
   if(tilted||moved||dirty){
    render();
    dirty=false;
@@ -973,20 +1192,19 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvai
   checkMovement(e);
   const tapped=candidate&&!!press&&!phonePan;
   press=null;
-  const cutY=uniforms.cutY.value;
-  if(!tapped||!uniforms.showPlane.value||camera.position.y<=cutY)return;
+  if(!tapped||!uniforms.showPlane.value||!uniforms.exposePlane.value&&cutPlane.distanceToPoint(camera.position)<=0)return;
   const box=canvas.getBoundingClientRect();
   if(!box.width||!box.height)return;
   screen.set(2*(e.clientX-box.left)/box.width-1,1-2*(e.clientY-box.top)/box.height);
   camera.updateMatrixWorld();
   raycaster.setFromCamera(screen,camera);
-  cutPlane.constant=-cutY;
   if(!raycaster.ray.intersectPlane(cutPlane,intersection))return;
   const x=intersection.x/DISPLAY_SIZE+.5,y=intersection.z/DISPLAY_SIZE+.5;
-  if(x<0||y<0||x>=1||y>=1)return;
+  if(x<0||y<0||x>=1||y>=1||Math.abs(intersection.y)>height/2+.0001)return;
+  const frame=clamp((height/2-intersection.y)/SLICE_STEP,n-1);
   const col=Math.floor(x*res),row=res-1-Math.floor(y*res);
-  if(values[(currentFrame*res+row)*res+col]<10)return;
-  onPick(Math.floor(x*IMAGE_SIZE),Math.floor(y*IMAGE_SIZE));
+  if(values[(frame*res+row)*res+col]<10)return;
+  onPick({x:Math.floor(x*IMAGE_SIZE),y:Math.floor(y*IMAGE_SIZE),frame});
  }
  function cancelPick(){press=null;}
  canvas.addEventListener('pointerdown',startPick);
@@ -1042,6 +1260,7 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvai
   controls.target.set(0,0,0);
   controls.update();
   motion.calibrate();
+  if(phoneMode)onViewChange();
   dirty=true;
  }
  function phoneKeys(event){
@@ -1056,6 +1275,7 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvai
    camera.position.copy(controls.target).add(offset.setFromSpherical(spherical));
    controls.update();
    motion.calibrate();
+   onViewChange();
    dirty=true;
   }else if(event.key==='+'||event.key==='='){
    zoomView(.88);
@@ -1089,17 +1309,32 @@ function buildRenderer(p,reference,values,res,{onPick,onMotionState,onVolumeAvai
   home:resetView,
   motion,
   setPhoneMode,
-  update(mode,frame,point,opacity,readingMarker){
-   currentFrame=frame;
+  viewAngles,
+  update(mode,point,plane,obliquePlane,marker,opacity,readingMarker){
+   const {axis,key}=phonePlanes[plane];
+   let position;
+   if(plane==='oblique'){
+    position=obliquePlane.offset;
+    cutPlane.normal.copy(obliquePlane.normal);
+   }else{
+    position=plane==='source'?sliceY(point.frame):reformatIndex(point[key])+.5-DISPLAY_SIZE/2;
+    cutPlane.normal.set(0,0,0).setComponent(axis,1);
+   }
    const strength={locate:.08,overview:1.15,cut:3,whole:3};
    uniforms.strength.value=strength[mode]*opacity;
    uniforms.cutting.value=mode==='cut';
    uniforms.showPlane.value=mode!=='whole'&&mode!=='overview';
-   uniforms.cutY.value=sliceY(frame);
-   locator.visible=mode!=='whole'&&frame===reference.frame&&readingMarker;
-   marked=point;
+   uniforms.exposePlane.value=plane==='oblique';
+   uniforms.cutNormal.value.copy(cutPlane.normal);
+   uniforms.cutOffset.value=position;
+   cutPlane.constant=-position;
+   locator.visible=mode!=='whole'&&plane==='source'&&point.frame===reference.frame&&readingMarker;
+   marked=marker;
    pin.visible=mode!=='whole'&&!!marked;
-   if(marked)pin.position.copy(toWorld(marked.x,marked.y,marked.frame));
+   if(marked){
+    pin.position.copy(toWorld(marked.x,marked.y,marked.frame));
+    if(plane!=='source')pin.position.addScaledVector(cutPlane.normal,.8-cutPlane.distanceToPoint(pin.position));
+   }
    dirty=true;
   },
   dispose(){
