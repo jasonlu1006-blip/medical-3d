@@ -54,8 +54,8 @@ export function makeObliquePlane(yawDegrees, pitchDegrees, point, n) {
   normal, right, up,
   offset: normal.dot(pointWorld(point, n)),
   limit: support(normal, height),
-  // Fit the projected box at every depth while keeping both image axes at the same scale.
-  radius: Math.max(support(right, height), support(up, height)),
+  // The half-diagonal bounds every projection of the volume at a fixed scale.
+  radius: Math.hypot(HALF, height, HALF),
  };
 }
 
