@@ -3,7 +3,7 @@ import {OrbitControls} from './vendor/three-0.180.0/OrbitControls.js';
 import {createPhoneMotion} from './phone-motion.js?v=20261207-phone4';
 import {
  DISPLAY_SIZE,IMAGE_SIZE,SLICE_STEP,createObliqueSlice,drawCutOrientation,makeObliquePlane,moveObliquePoint,pointInOblique
-} from './oblique-plane.js?v=20261207-angle1';
+} from './oblique-plane.js?v=20261212-oblique-scale';
 const $=id=>document.getElementById(id);
 let active,callbacks={},generation=0;
 const entry=new URLSearchParams(location.search);

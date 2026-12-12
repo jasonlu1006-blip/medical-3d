@@ -1,4 +1,4 @@
-import {showSpatial,configureScene,setSpatialVisible} from './scene3d.js?v=20261207-angle1';
+import {showSpatial,configureScene,setSpatialVisible} from './scene3d.js?v=20261212-oblique-scale';
 import {unlockVault} from './unlock.js';
 const $=id=>document.getElementById(id);let items=[],busy=false,viewer;
 const wait=document.createElement('div');wait.id='viewerLoading';wait.className='family-loading';wait.hidden=true;wait.setAttribute('role','status');wait.textContent='正在開啟 MRI…';document.body.append(wait);
